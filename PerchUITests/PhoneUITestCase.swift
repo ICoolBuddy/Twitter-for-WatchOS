@@ -85,7 +85,7 @@ class PhoneUITestCase: XCTestCase {
     /// Runs Xcode's accessibility audit on the current screen. Any issue fails this test
     /// with Apple's own description; the failure is caught so the screenshot stays.
     @MainActor
-    func audit(_ app: XCUIApplication, _ label: String) {
+    func audit(_ app: XCUIApplication, _ label: String, retryOnTimeout: Bool = true) {
         do {
             try app.performAccessibilityAudit(for: .all) { issue in
                 // Name the element, or a failure says only "Contrast failed".
@@ -95,6 +95,11 @@ class PhoneUITestCase: XCTestCase {
                     .contains(issue.compactDescription)
             }
         } catch {
+            // A slow simulator, not a finding: once more, then it counts.
+            if retryOnTimeout, error.localizedDescription.contains("complete in time") {
+                print("AUDIT \(label) | timed out, trying once more")
+                return audit(app, label, retryOnTimeout: false)
+            }
             XCTFail("\(label): accessibility audit: \(error.localizedDescription)")
         }
     }
