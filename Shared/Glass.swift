@@ -53,7 +53,9 @@ struct ScreenTitle: ViewModifier {
 
     func body(content: Content) -> some View {
         content.navigationTitle {
-            Text(title).foregroundStyle((AccentChoice(rawValue: accentRaw) ?? .blue).color)
+            Text(title)
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle((AccentChoice(rawValue: accentRaw) ?? .blue).color)
         }
     }
     #else
@@ -70,5 +72,28 @@ extension View {
     /// it, the layout stays as it was.
     func tallTarget(_ extra: CGFloat = 8) -> some View {
         padding(.vertical, extra).contentShape(Rectangle()).padding(.vertical, -extra)
+    }
+}
+
+/// Something in the page itself is loading (the next posts, a profile): a thin arc in the
+/// chosen colour. watchOS draws `ProgressView` as a grey disc.
+struct LoadingArc: View {
+    var size: CGFloat = 18
+    @AppStorage(PerchSettings.accent) private var accentRaw = AccentChoice.blue.rawValue
+
+    var body: some View {
+        let color = (AccentChoice(rawValue: accentRaw) ?? .blue).color
+        TimelineView(.animation(minimumInterval: 1.0 / 30)) { context in
+            let turn = context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 0.9) / 0.9
+            Circle()
+                .trim(from: 0, to: 0.7)
+                .stroke(AngularGradient(colors: [color.opacity(0), color], center: .center,
+                                        startAngle: .zero, endAngle: .degrees(252)),
+                        style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
+                .frame(width: size, height: size)
+                .rotationEffect(.degrees(turn * 360))
+        }
+        .accessibilityElement()
+        .accessibilityLabel("Loading")
     }
 }

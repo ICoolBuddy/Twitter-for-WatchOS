@@ -4,7 +4,8 @@ import XKit
 /// The menu page, left of the feeds in the root `TabView`; the hamburger button
 /// switches to it and swiping right on a feed reveals it. It uses the root
 /// `NavigationStack`, so Settings, Likes, Bookmarks and Notifications push over
-/// the menu. Choosing a timeline (or switching account) swipes back to its feed.
+/// the menu. The feeds are a swipe away, so they have no rows here (owner, 2026-12-20).
+/// Switching account swipes back to For You.
 struct MenuView: View {
     @EnvironmentObject private var app: AppModel
     @ObservedObject private var posts = AppModel.shared.posts
@@ -13,7 +14,6 @@ struct MenuView: View {
     /// Switches the root pager to the feed page for that timeline.
     var onPick: (HomeKind) -> Void = { _ in }
 
-    @AppStorage(PerchSettings.homeKind) private var homeKindRaw = HomeKind.forYou.rawValue
     @State private var showAccounts = false
     @State private var posting = false
     @State private var postStatus: String?
@@ -46,12 +46,6 @@ struct MenuView: View {
                 .buttonStyle(.swipeSafeRow)
                 // crown-lab: a stable handle for the pushed-list tests.
                 .accessibilityIdentifier("menu.notifications")
-            }
-
-            // The only way to change feed without scrolling back to the top of one.
-            Section {
-                feedRow(.forYou, "For You", "sparkles")
-                feedRow(.following, "Following", "person.2")
             }
 
             Section {
@@ -126,24 +120,6 @@ struct MenuView: View {
             }
             await app.refreshBadge()
         }
-    }
-
-    private func feedRow(_ kind: HomeKind, _ title: String, _ symbol: String) -> some View {
-        let current = homeKindRaw == kind.rawValue
-        return Button { onPick(kind) } label: {
-            HStack {
-                Label(title, systemImage: symbol)
-                Spacer(minLength: 2)
-                if current {
-                    Image(systemName: "checkmark")
-                        .font(.system(size: 12, weight: .bold))
-                        .foregroundStyle(AccentChoice.current.color)
-                }
-            }
-        }
-        .buttonStyle(.swipeSafeRow)
-        .accessibilityAddTraits(current ? .isSelected : [])
-        .accessibilityIdentifier("menu.feed." + kind.rawValue)
     }
 
     /// "New post": the system text input opens directly; the post is sent as
@@ -322,7 +298,7 @@ struct AccountPicker: View {
                             }
                             Spacer(minLength: 2)
                             if switching == account.id {
-                                ProgressView()
+                                LoadingArc(size: 16)
                             } else if account.id == app.activeAccountId {
                                 Image(systemName: "checkmark.circle.fill")
                                     .foregroundStyle(.green)

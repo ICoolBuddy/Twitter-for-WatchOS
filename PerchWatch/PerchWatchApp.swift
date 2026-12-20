@@ -584,8 +584,16 @@ struct RootPager: View {
     @State private var followingVisibility = PageVisibility()
     @Environment(\.scenePhase) private var scenePhase
 
-    /// Raising the wrist on a feed older than this brings the newer posts.
-    private static let staleAfter: TimeInterval = 120
+    /// Coming back to a feed older than this brings the newer posts.
+    private static let staleAfter: TimeInterval = {
+        #if DEBUG
+        let test = UserDefaults.standard.double(forKey: "PerchStaleAfter")
+        if test > 0 { return test }
+        #endif
+        return 120
+    }()
+    /// The app was left (not just the wrist lowered) since it was last on screen.
+    @State private var wasLeft = false
 
     var body: some View {
         TabView(selection: $control.page) {
@@ -629,7 +637,24 @@ struct RootPager: View {
             syncVisibility()
         }
         .onChange(of: scenePhase) { _, phase in
-            if phase == .active { refreshIfStale() }
+            if phase == .background { wasLeft = true }
+            if phase == .active {
+                let entered = wasLeft
+                wasLeft = false
+                refreshIfStale(entered: entered)
+            }
+        }
+        // Another account's feeds begin at their newest posts (owner, 2026-12-20).
+        .onChange(of: app.activeAccountId) { _, _ in
+            forYouPlace.startAtTop()
+            followingPlace.startAtTop()
+        }
+        // The icon of a feed on the watch face stands for its newest posts.
+        .onReceive(LaunchTarget.shared.toTop) { kind in
+            let (list, place) = feed(kind)
+            place.startAtTop()
+            guard autoRefreshOnOpen, !app.sessionExpired, canRefresh(list) else { return }
+            Task { await list.refreshNewer() }
         }
         .onChange(of: rootActive) { _, _ in syncVisibility() }
         // The pager builds a page only when it is first selected, so without this the
@@ -664,19 +689,38 @@ struct RootPager: View {
         followingVisibility.isActive = rootActive && control.page == 2
     }
 
-    /// The app came back (wrist up): the feed on screen gets its newer posts, as the
-    /// launch refresh would. Only at the top of the feed, so nothing moves under a
-    /// reader, and only when "Refresh when opening the app" is on.
-    private func refreshIfStale() {
-        guard autoRefreshOnOpen, rootActive, app.canBrowse, !app.sessionExpired,
-              MediaPresenter.shared.target == nil, control.page != 0 else { return }
-        let onFollowing = control.page == 2
-        let list = onFollowing ? following : forYou
-        let place = onFollowing ? followingPlace : forYouPlace
-        guard list.hasLoadedFirstPage, !list.isFetching, place.atTop else { return }
+    private func feed(_ kind: HomeKind) -> (list: PagedList<TimelineItem>, place: FeedPlace) {
+        kind == .following ? (following, followingPlace) : (forYou, forYouPlace)
+    }
+
+    private func canRefresh(_ list: PagedList<TimelineItem>) -> Bool {
+        guard list.hasLoadedFirstPage, !list.isFetching else { return false }
         // `abs`: after the clock was set back, "in the future" is not "just now".
-        if let last = list.lastUpdated, abs(Date().timeIntervalSince(last)) < Self.staleAfter { return }
-        Task { await list.refreshNewer() }
+        return abs(list.lastUpdated?.timeIntervalSinceNow ?? -.infinity) >= Self.staleAfter
+    }
+
+    /// Only when "Refresh when opening the app" is on. The app was opened again: both feeds
+    /// get their newer posts and begin at the top (owner, 2026-12-20). Only the wrist was
+    /// lowered and raised: the feed on screen, and only if its reader is at the top.
+    private func refreshIfStale(entered: Bool) {
+        guard autoRefreshOnOpen, rootActive, app.canBrowse, !app.sessionExpired,
+              MediaPresenter.shared.target == nil else { return }
+        let shown = feed(control.lastFeed == 2 ? .following : .forYou)
+        guard entered else {
+            guard control.page != 0, shown.place.atTop, canRefresh(shown.list) else { return }
+            Task { await shown.list.refreshNewer() }
+            return
+        }
+        // The one the reader looks at first.
+        let stale = [shown, feed(control.lastFeed == 2 ? .forYou : .following)].filter { canRefresh($0.list) }
+        stale.forEach { $0.place.startAtTop() }
+        Task {
+            for feed in stale where !feed.list.isFetching {
+                // The second one waits for the first: its reader may be on their way by then.
+                guard feed.place.atTop || feed.place.owesTop || feed.list === shown.list else { continue }
+                await feed.list.refreshNewer()
+            }
+        }
     }
 
     /// Configure/seed/start one feed from here (the same steps HomeView's task runs).

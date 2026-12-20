@@ -211,6 +211,8 @@ struct FixtureXClient: XClient {
     // MARK: Notifications
 
     func notifications(_ kind: NotificationKind, cursor: String?) async throws -> NotificationsPage {
+        let delay = UserDefaults.standard.double(forKey: "PerchFixtureDelay")
+        if delay > 0 { try? await Task.sleep(for: .seconds(delay)) }
         guard cursor == nil else { return NotificationsPage(notifications: [], topCursor: nil, bottomCursor: nil) }
         return XParser.notifications(library.notificationsJSON)
     }

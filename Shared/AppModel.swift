@@ -277,6 +277,13 @@ final class AppModel: ObservableObject {
     /// Which timeline it opens on is the UI's decision (the Watch menu picks For You).
     func switchAccount(to id: String) async {
         guard id != activeAccountId else { return }
+        #if DEBUG
+        if hasDebugSession {
+            posts.setAccount(id)
+            activeAccountId = id
+            return
+        }
+        #endif
         await store.setActiveAccount(id)
         badge = XBadgeCounts(notifications: 0, dms: 0)
         lastBadgeFetch = .distantPast
@@ -483,6 +490,10 @@ extension AppModel {
         posts.attach(client)
         posts.setAccount(account.id)
         accounts = [account]
+        if UserDefaults.standard.bool(forKey: "PerchSecondAccount") {
+            accounts.append(XAccount(credentials: XCredentials(authToken: "debug-auth-token-2", ct0: "debug-ct0-2",
+                                                               twid: "u=990002"), user: nil))
+        }
         activeAccountId = account.id
         isLoggedIn = true
         self.viewer = viewer

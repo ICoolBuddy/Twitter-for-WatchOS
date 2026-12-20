@@ -1007,6 +1007,88 @@ final class CrownRoutingTests: XCTestCase {
         }
     }
 
+    /// Both feeds scrolled down, ending on Following. nil = it worked.
+    private func scrollBothFeeds() -> String? {
+        rotate(times: 2)
+        guard let a = read("feed.forYou")?.y, a > 100 else { return "could not scroll For You down" }
+        guard swipe(to: "feed.following", right: false) else { return "no Following" }
+        rotate(times: 2)
+        guard let b = read("feed.following")?.y, b > 100 else { return "could not scroll Following down" }
+        return nil
+    }
+
+    private func leaveAndReturn() {
+        XCUIApplication(bundleIdentifier: "com.apple.NanoSettings").launch()
+        Thread.sleep(forTimeInterval: 4)
+        app.activate()
+        Thread.sleep(forTimeInterval: 5)
+    }
+
+    /// S35: after an account switch both feeds start at the top.
+    func test64_S35_accountSwitchStartsAtTop() {
+        scenario("S35", extra: ["-PerchSecondAccount", "YES"], probe: "feed.following") {
+            if let why = self.scrollBothFeeds() { return .blocked(why) }
+            guard self.tap("chrome.menuToggle", attempts: 1) else { return .blocked("no menu button") }
+            self.settle()
+            guard self.tap("menu.account") else { return .blocked("no account row") }
+            let other = self.app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Profile not loaded")).firstMatch
+            guard other.waitForExistence(timeout: 10) else { return .blocked("no second account") }
+            other.tap()
+            Thread.sleep(forTimeInterval: 4)
+            guard self.onScreen("feed.forYou"), let a = self.read("feed.forYou")?.y else { return .blocked("not on For You") }
+            guard self.swipe(to: "feed.following", right: false), let b = self.read("feed.following")?.y else {
+                return .blocked("no Following after the switch")
+            }
+            guard a <= 0, b <= 0 else { return .blocked("BUG not at the top: For You \(a), Following \(b)") }
+            return .ready("For You \(Int(a)), Following \(Int(b))")
+        }
+    }
+
+    /// S36: the app was left and its feeds are old -> both refresh and start at the top.
+    func test65_S36_enteringStartsAtTop() {
+        scenario("S36", extra: ["-PerchStaleAfter", "1"], probe: "feed.forYou") {
+            if let why = self.scrollBothFeeds() { return .blocked(why) }
+            self.leaveAndReturn()
+            guard let b = self.read("feed.following")?.y else { return .blocked("Following unreadable") }
+            guard self.swipe(to: "feed.forYou", right: true), let a = self.read("feed.forYou")?.y else {
+                return .blocked("no For You after the return")
+            }
+            guard a <= 0, b <= 0 else { return .blocked("BUG not at the top: For You \(a), Following \(b)") }
+            return .ready("For You \(Int(a)), Following \(Int(b))")
+        }
+    }
+
+    /// S37: left only for a moment, nothing to refresh -> the reader's place is kept.
+    func test66_S37_shortAbsenceKeepsPlace() {
+        scenario("S37", probe: "feed.following") {
+            if let why = self.scrollBothFeeds() { return .blocked(why) }
+            guard let before = self.read("feed.following")?.y else { return .blocked("Following unreadable") }
+            self.leaveAndReturn()
+            guard let after = self.read("feed.following")?.y, abs(after - before) <= 5 else {
+                return .blocked("BUG the place was lost from \(before)")
+            }
+            return .ready("stayed at \(Int(after))")
+        }
+    }
+
+    /// SHOT8: the loading light, on Notifications (its title is the widest). The last line
+    /// fails on purpose: Xcode keeps the screen recording of failed tests only.
+    func test67_loadingShots() {
+        guard Self.selected("SHOT8") else { return }
+        launch(extra: ["-PerchFixtureDelay", "8"])
+        guard tap("chrome.menuToggle", attempts: 1) else { return }
+        settle()
+        shot("101-menu")
+        guard tap("menu.notifications") else { return }
+        for i in 0..<5 { shot("102-loading-\(i)"); Thread.sleep(forTimeInterval: 0.35) }
+        Thread.sleep(forTimeInterval: 8)
+        shot("103-loaded")
+        let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45))
+        start.press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.98)))
+        for i in 0..<4 { shot("104-refresh-\(i)"); Thread.sleep(forTimeInterval: 0.35) }
+        XCTFail("SHOT8 keeps its recording")
+    }
+
     /// SHOT7: every Settings page, the text size at work, and the complications.
     func test60_settingsShots() {
         guard Self.selected("SHOT7") else { return }
@@ -1241,11 +1323,11 @@ final class CrownRoutingTests: XCTestCase {
     /// Three cold launches of one scenario. Each attempt: launch, run the steps,
     /// settle once, read the probe, turn the crown with no touch in between, settle,
     /// read again, report and assert.
-    private func scenario(_ id: String, probe name: String, first: String? = nil,
+    private func scenario(_ id: String, extra: [String] = [], probe name: String, first: String? = nil,
                           steps: @escaping () -> StepResult) {
         guard Self.selected(id) else { return }
         for iteration in 1...Self.iterations {
-            launch(first: first)
+            launch(first: first, extra: extra)
             switch steps() {
             case .blocked(let why):
                 report(id, iteration, "BLOCKED", note: why)

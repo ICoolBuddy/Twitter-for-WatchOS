@@ -34,7 +34,7 @@ struct PagedListStatus<Item: Identifiable & Hashable>: View {
     @ViewBuilder private var placeholder: some View {
         switch loading {
         case .spinner:
-            ProgressView().frame(maxWidth: .infinity).padding(.vertical, 30)
+            LoadingArc().frame(maxWidth: .infinity).padding(.vertical, 30)
         case .postSkeletons:
             VStack(spacing: 12) {
                 PostSkeleton(mediaHeight: 130)

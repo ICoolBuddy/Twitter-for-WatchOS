@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 import SwiftUI
 import WatchKit
@@ -115,20 +116,22 @@ struct HomeView: View {
                                   autoRefreshOnOpen: autoRefreshOnOpen)
             }
             .postPresentation(profile: $profileTarget, media: $mediaTarget)
-            .onReceive(LaunchTarget.shared.toTop) { asked in
-                guard asked == kind, !place.atTop else { return }
-                proxy.scrollTo(Self.topAnchor, anchor: .top)
-                // Raising the wrist did not refresh it: the reader was further down then.
-                guard autoRefreshOnOpen, !app.sessionExpired, list.hasLoadedFirstPage, !list.isFetching,
-                      abs(list.lastUpdated?.timeIntervalSinceNow ?? -.infinity) > 120 else { return }
-                Task { await list.refreshNewer() }
-            }
+            .onReceive(place.goToTop) { if isActive { settleAtTop(proxy) } }
             .onChange(of: isActive, initial: true) { _, active in
                 visibility.isActive = active
+                if active, place.owesTop { settleAtTop(proxy) }
                 // Arriving on this feed: warm what it is about to show.
                 if active { list.announcePosition() }
             }
         }
+    }
+
+    /// Pays what `FeedPlace.startAtTop` asked for. Again a moment later: on arrival the page
+    /// may not be laid out yet, and after an account switch its posts are being replaced.
+    private func settleAtTop(_ proxy: ScrollViewProxy) {
+        place.owesTop = false
+        proxy.scrollTo(Self.topAnchor, anchor: .top)
+        Task { proxy.scrollTo(Self.topAnchor, anchor: .top) }
     }
 
     /// Cached posts on screen but the last refresh failed: say so, instead of an error
@@ -202,6 +205,16 @@ final class FeedPlace {
     /// The reader is at the top of the feed: only then may an automatic refresh put new
     /// posts above what is on screen.
     var atTop = true
+    /// The feed has to begin at its newest post the next time it is on screen. Kept, not
+    /// only sent: the pager drops the page that is off screen, which would miss it.
+    var owesTop = false
+    let goToTop = PassthroughSubject<Void, Never>()
+
+    func startAtTop() {
+        owesTop = true
+        goToTop.send()
+    }
+
     /// The scroll view's top inset (under the toolbar): where reading starts.
     var topInset: CGFloat = 0
     /// Posts the reader has had on screen in this feed (see `FeedSeen`).
@@ -360,29 +373,45 @@ enum DisplayShape {
     }
 }
 
-/// Loading look: a thin ring around the screen edge (Pigeon-style) that pulses
-/// softly while a feed fetches, and is invisible otherwise. No progress text.
+/// Loading look: a light in the chosen colour runs around the edge of the screen, over a
+/// faint rim, while something is fetched; invisible otherwise. No progress text.
 ///
-/// Drawn as one plain stroke (no full-screen blur, which is costly on the
-/// Watch GPU). The loading animation lives in its own subview that is removed
-/// when loading ends, so it stops for good instead of leaking a repeat-forever
-/// animation into the feed's layout.
+/// The rim is drawn once and used as a stencil; only the gradient behind it turns (no
+/// full-screen blur, which is costly on the Watch GPU).
 struct EdgeGlow: View {
     var loading: Bool = false
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    /// One pulse (dim → bright → dim), seconds.
-    private static let period: Double = 1.8
+    @AppStorage(PerchSettings.accent) private var accentRaw = AccentChoice.blue.rawValue
 
-    // The pulse is computed from the clock (TimelineView), not animated:
+    /// Once around, seconds.
+    private static let period: Double = 1.5
+    /// Covers the display at every angle.
+    private static let diameter: CGFloat = {
+        let size = WKInterfaceDevice.current().screenBounds.size
+        return (size.width * size.width + size.height * size.height).squareRoot() + 8
+    }()
+
+    // The angle is computed from the clock (TimelineView), not animated:
     // a repeat-forever implicit animation also animated every layout change
     // made while it ran, which made the ring shrink and grow on a cold start.
     // Paused (no redraws at all) whenever nothing is loading.
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 20, paused: !loading || reduceMotion)) { context in
-            GlowShape()
-                .opacity(opacity(at: context.date))
+        let color = (AccentChoice(rawValue: accentRaw) ?? .blue).color
+        TimelineView(.animation(minimumInterval: 1.0 / 30, paused: !loading || reduceMotion)) { context in
+            Color.clear
+                .overlay {
+                    if reduceMotion {
+                        color.opacity(0.7)
+                    } else {
+                        color.opacity(0.22)
+                        AngularGradient(stops: Self.light(color), center: .center)
+                            .frame(width: Self.diameter, height: Self.diameter)
+                            .rotationEffect(.degrees(angle(at: context.date)))
+                    }
+                }
+                .mask { GlowShape() }
         }
         // Fades in and out where it is. Scoped to the opacity: an unscoped animation also
         // animated layout, which made the ring shrink and grow on a cold start.
@@ -392,11 +421,19 @@ struct EdgeGlow: View {
         .accessibilityHidden(true)
     }
 
-    private func opacity(at date: Date) -> Double {
-        if reduceMotion { return 0.6 }
-        let phase = date.timeIntervalSinceReferenceDate
-            .truncatingRemainder(dividingBy: Self.period) / Self.period
-        return 0.25 + 0.55 * (0.5 - 0.5 * cos(phase * 2 * .pi))
+    /// A long tail that ends in a bright head; it turns clockwise, head first.
+    private static func light(_ color: Color) -> [Gradient.Stop] {
+        [.init(color: color.opacity(0), location: 0),
+         .init(color: color.opacity(0), location: 0.40),
+         .init(color: color.opacity(0.55), location: 0.74),
+         .init(color: color, location: 0.92),
+         .init(color: .white, location: 0.975),
+         .init(color: color.opacity(0), location: 1)]
+    }
+
+    private func angle(at date: Date) -> Double {
+        date.timeIntervalSinceReferenceDate
+            .truncatingRemainder(dividingBy: Self.period) / Self.period * 360
     }
 }
 
@@ -407,7 +444,7 @@ struct EdgeGlow: View {
 /// radius shrunk by the same amount so they stay parallel) whose opacity falls
 /// off quadratically, instead of blurring a full-screen layer, which is costly
 /// on the Watch GPU. `drawingGroup()` flattens the bands into one layer once,
-/// so the pulse only changes that layer's opacity.
+/// so the light behind it can turn without redrawing them.
 private struct GlowShape: View {
     /// Number of bands and the width of each, in points.
     private static let bands = 10

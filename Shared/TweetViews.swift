@@ -737,7 +737,7 @@ struct PagingFooter<Item: Identifiable & Hashable>: View {
 
     var body: some View {
         if list.phase == .paging {
-            ProgressView()
+            LoadingArc()
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 12)
         } else if let error = list.error, !list.isEmpty {

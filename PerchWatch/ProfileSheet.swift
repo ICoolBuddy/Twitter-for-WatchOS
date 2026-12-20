@@ -165,7 +165,7 @@ struct ProfileContent: View {
                     followButton
                     PostSeparator().padding(.vertical, 6)
                 } else if loadingProfile {
-                    ProgressView()
+                    LoadingArc()
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 30)
                 }

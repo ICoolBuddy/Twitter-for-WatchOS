@@ -52,7 +52,7 @@ struct PullToRefresh: ViewModifier {
     func body(content: Content) -> some View {
         content
             .overlay(alignment: .top) {
-                PullIndicator(state: pull, isRefreshing: isRefreshing)
+                PullIndicator(state: pull)
                     .allowsHitTesting(false)
             }
             // The status the owner liked: a flat black pill at the bottom edge.
@@ -298,15 +298,13 @@ final class PullState: ObservableObject {
 ///   that grows), so it is always in the empty space the pull opens;
 /// - a crown turn opens almost no gap, so it gets a thin tick that grows instead
 ///   of an arrow floating over the rows;
-/// - while refreshing the gap is gone, and the spinner takes a fixed slot in the
-///   chrome band (below the clock, above the tabs).
+/// - while refreshing it draws nothing: the light around the screen says it (a spinner here
+///   ran behind the screen's title).
 private struct PullIndicator: View {
     @ObservedObject var state: PullState
-    let isRefreshing: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private static let box: CGFloat = 30      // constant: no layout churn per frame
-    private static let clock: CGFloat = 26    // the time glyph in the chrome band
 
     var body: some View {
         glyph
@@ -319,23 +317,16 @@ private struct PullIndicator: View {
 
     /// Glyph bottom edge in the overlay's space (0 = content top at rest).
     private var bottom: CGFloat {
-        if isRefreshing {
-            // Chrome band, lower half: clear of the clock, above the returning tabs.
-            return -min(5, max(2, state.topInset - Self.clock - 15))
-        }
         return state.gap >= 12 ? state.gap - 3 : state.gap
     }
 
     private var alpha: CGFloat {
-        if isRefreshing { return 1 }
         if state.gap < 12 { return min(1, state.progress * 3) }
         return min(1, max(0, (state.gap - 2) / 6))
     }
 
     @ViewBuilder private var glyph: some View {
-        if isRefreshing {
-            Spinner(size: 15)
-        } else if state.gap >= 12 {
+        if state.gap >= 12 {
             VStack(spacing: 0) {
                 Capsule()
                     .fill(Color.white)
@@ -425,22 +416,6 @@ struct RefreshStatus: View {
         .padding(.horizontal, 9)
         .padding(.vertical, 3)
         .glassPlatter(Capsule(), interactive: false)
-    }
-}
-
-/// A thin white arc that spins (watchOS draws `ProgressView` as a grey disc here).
-private struct Spinner: View {
-    var size: CGFloat = 13
-
-    var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 30)) { context in
-            let t = context.date.timeIntervalSinceReferenceDate
-            Circle()
-                .trim(from: 0.08, to: 0.78)
-                .stroke(Color.white, style: StrokeStyle(lineWidth: 2, lineCap: .round))
-                .frame(width: size, height: size)
-                .rotationEffect(.degrees(t.truncatingRemainder(dividingBy: 0.9) / 0.9 * 360))
-        }
     }
 }
 

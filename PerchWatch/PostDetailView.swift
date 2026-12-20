@@ -53,7 +53,6 @@ struct PostDetailView: View {
                         Text("Replies")
                             .font(.system(size: 13, weight: .semibold))
                             .foregroundStyle(.secondary)
-                        if list.isRefreshing { ProgressView() }
                         Spacer(minLength: 0)
                     }
                     .padding(.top, 8)
@@ -63,7 +62,7 @@ struct PostDetailView: View {
                 PostSeparator()
 
                 if list.isEmpty, list.isFetching {
-                    ProgressView()
+                    LoadingArc()
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 20)
                 }
@@ -163,7 +162,7 @@ struct PostByIDView: View {
                     } else if let error {
                         ErrorStateView(error: error) { await load() }
                     } else {
-                        ProgressView()
+                        LoadingArc()
                     }
                 }
                 .frame(maxWidth: .infinity)
