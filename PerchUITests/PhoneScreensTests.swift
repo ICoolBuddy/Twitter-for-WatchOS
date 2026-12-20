@@ -14,7 +14,7 @@ final class PhoneScreensTests: PhoneUITestCase {
 
     @MainActor
     func testLoginSheet() {
-        checkAllAppearances(prefix: "01-login-sheet", fixtures: false, loggedOut: true, open: "login") { app, label in
+        checkAllAppearances(prefix: "01-login-sheet", fixtures: false, open: "login", loggedOut: true) { app, label in
             XCTAssertTrue(button(app, any: ["Cancel"]).waitForExistence(timeout: 15),
                           "\(label): login sheet has no Cancel button")
             XCTAssertTrue(waitForAnyText(app, ["Log in to X"], timeout: 10),
