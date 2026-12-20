@@ -100,25 +100,29 @@ private struct DisplaySettings: View {
             }
 
             Section {
-                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 3), spacing: 8) {
-                    ForEach(AccentChoice.allCases) { choice in
-                        Button { accent = choice.rawValue } label: {
-                            Circle()
-                                .fill(choice.color)
-                                .frame(width: 34, height: 34)
-                                .overlay {
-                                    if accent == choice.rawValue {
-                                        Image(systemName: "checkmark")
-                                            .font(.system(size: 14, weight: .bold))
-                                            .foregroundStyle(choice.textColor)
-                                    }
+                VStack(spacing: 8) {
+                    ForEach(AccentChoice.rows, id: \.self) { row in
+                        HStack(spacing: 6) {
+                            ForEach(row) { choice in
+                                Button { accent = choice.rawValue } label: {
+                                    Circle()
+                                        .fill(choice.color)
+                                        .frame(width: 34, height: 34)
+                                        .overlay {
+                                            if accent == choice.rawValue {
+                                                Image(systemName: "checkmark")
+                                                    .font(.system(size: 14, weight: .bold))
+                                                    .foregroundStyle(choice.textColor)
+                                            }
+                                        }
+                                        .frame(maxWidth: row.count == 1 ? 52 : .infinity, minHeight: 40)
+                                        .contentShape(Rectangle())
                                 }
-                                .frame(maxWidth: .infinity, minHeight: 40)
-                                .contentShape(Rectangle())
+                                .buttonStyle(.swipeSafe)
+                                .accessibilityLabel(choice.label)
+                                .accessibilityAddTraits(accent == choice.rawValue ? .isSelected : [])
+                            }
                         }
-                        .buttonStyle(.swipeSafe)
-                        .accessibilityLabel(choice.label)
-                        .accessibilityAddTraits(accent == choice.rawValue ? .isSelected : [])
                     }
                 }
                 .padding(.vertical, 4)
