@@ -414,6 +414,51 @@ enum ChromeTrace {
     }
 }
 
+/// Says which feed the reader just arrived on (a swipe, the menu), then goes away. Same
+/// look as `RefreshStatus`, same names and symbols as the menu rows. Its state is its own:
+/// showing or hiding it must not rebuild the pager.
+private struct FeedNamePill: View {
+    let page: Int
+    /// The feed being announced; nil = hidden.
+    @State private var shown: Int?
+    @State private var hideTask: Task<Void, Never>?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        // A ZStack (not a bare `if`) so the observer stays alive while the pill is hidden.
+        ZStack(alignment: .top) {
+            if let shown {
+                Label(shown == 2 ? "Following" : "For You",
+                      systemImage: shown == 2 ? "person.2.fill" : "sparkles")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 11)
+                    .padding(.vertical, 5)
+                    .background(Color.black.opacity(0.75), in: Capsule())
+                    .overlay(Capsule().strokeBorder(Color.white.opacity(0.18)))
+                    .id(shown)
+                    .transition(reduceMotion ? .opacity
+                                : .scale(scale: 0.85, anchor: .top).combined(with: .opacity))
+                    // The navigation title already tells VoiceOver.
+                    .accessibilityHidden(true)
+            }
+        }
+        .onChange(of: page) { _, page in
+            hideTask?.cancel()
+            guard page != 0 else {
+                withAnimation(.easeOut(duration: 0.15)) { shown = nil }
+                return
+            }
+            withAnimation(.spring(response: 0.32, dampingFraction: 0.86)) { shown = page }
+            hideTask = Task {
+                try? await Task.sleep(for: .milliseconds(1200))
+                guard !Task.isCancelled else { return }
+                withAnimation(.easeOut(duration: 0.25)) { shown = nil }
+            }
+        }
+    }
+}
+
 struct RootPager: View {
     /// False while a detail screen is pushed.
     var rootActive = true
@@ -463,6 +508,12 @@ struct RootPager: View {
             RefreshStatus(isRefreshing: forYou.isRefreshing || following.isRefreshing,
                           failed: visibleError)
                 .padding(.bottom, 4)
+                .allowsHitTesting(false)
+        }
+        // On the pager, not in a page: it stands still while the feeds slide under it.
+        .overlay(alignment: .top) {
+            FeedNamePill(page: control.page)
+                .padding(.top, 4)
                 .allowsHitTesting(false)
         }
         .onAppear {

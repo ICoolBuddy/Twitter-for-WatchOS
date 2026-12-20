@@ -887,7 +887,11 @@ final class CrownRoutingTests: XCTestCase {
         shot("61-for-you-scrolled")
         app.swipeDown(); app.swipeDown()
         settle()
-        XCTAssertTrue(swipe(to: "feed.following", right: false), "Following not reached")
+        // The feed-name pill: there right after the swipe, gone two seconds later.
+        app.swipeLeft()
+        for i in 0..<3 { shot("62-following-pill-\(i)") }
+        Thread.sleep(forTimeInterval: 2)
+        XCTAssertTrue(onScreen("feed.following"), "Following not reached")
         shot("62-following")
         XCTAssertTrue(swipe(to: "feed.forYou", right: true), "For You not reached")
         guard tap("chrome.menuToggle", attempts: 1) else { XCTFail("no menu button"); return }
