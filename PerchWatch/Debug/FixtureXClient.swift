@@ -100,6 +100,7 @@ struct FixtureXClient: XClient {
 
     func homeTimeline(_ kind: HomeKind, cursor: String?, context: HomeRequestContext,
                       seenTweetIds: [String]) async throws -> TimelinePage {
+        if let run = ImageBench.run { return try await Self.benchPage(kind, run: run, cursor: cursor) }
         guard cursor == nil else { return TimelinePage(items: [], topCursor: nil, bottomCursor: nil) }
         var items = library.home.items
         // crown-lab: `-PerchFixtureFirst <tweet id>` puts that post first, so a media
@@ -113,6 +114,28 @@ struct FixtureXClient: XClient {
             items.insert(.tweet(long), at: 0)
         }
         return TimelinePage(items: items, topCursor: "fixture-home-top", bottomCursor: nil)
+    }
+
+    /// `-PerchImageBench <run>`: 120 posts with their own pictures, 20 to a page, over the
+    /// benchmark's slow link. New URLs for every run, so nothing comes from an older one.
+    private static func benchPage(_ kind: HomeKind, run: String, cursor: String?) async throws -> TimelinePage {
+        guard kind == .forYou else { return TimelinePage(items: [], topCursor: nil, bottomCursor: nil) }
+        let start = cursor.flatMap { Int($0) } ?? 0
+        try await Task.sleep(for: .milliseconds(700))          // X's own thinking time
+        try await ImageBench.transfer(bytes: 60_000)
+        let items = (start..<min(start + 20, 120)).map { i -> TimelineItem in
+            var author = XUser(id: "b\(i)", name: "Person \(i)", screenName: "person\(i)")
+            author.avatarURL = URL(string: "https://\(ImageBench.host)/\(run)/avatar\(i)_normal.jpg")
+            let tall = i % 5 == 2
+            let media = i % 4 == 3 ? [] : [XMedia(id: "m\(i)", type: .photo,
+                                                  url: URL(string: "https://\(ImageBench.host)/\(run)/photo\(i).jpg")!,
+                                                  width: tall ? 900 : 1200, height: tall ? 1600 : 900)]
+            return .tweet(XTweet(id: "\(run)-\(i)", text: "Benchmark post number \(i), two lines of text or so.",
+                                 author: author, createdAt: Date(), replyCount: [3, 128, 0, 12_400][i % 4],
+                                 retweetCount: [1, 0, 45, 9_870][i % 4], likeCount: [7, 2_310, 88, 154_000][i % 4],
+                                 media: media))
+        }
+        return TimelinePage(items: items, topCursor: "bench-top", bottomCursor: start + 20 < 120 ? String(start + 20) : nil)
     }
 
     func tweetDetail(id: String, cursor: String?) async throws -> ThreadPage {

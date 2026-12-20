@@ -115,6 +115,7 @@ struct PerchDebugRootModifier: ViewModifier {
                 .environmentObject(AppModel.shared.posts)
                 .environmentObject(WatchSync.shared)
         }
+        .overlay(alignment: .bottomLeading) { if ImageBench.enabled { ImageBenchMarker() } }
         #else
         content
         #endif

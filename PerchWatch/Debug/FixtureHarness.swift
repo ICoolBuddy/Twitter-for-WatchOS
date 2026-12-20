@@ -27,6 +27,7 @@ enum FixtureHarness {
     }
 
     private static func apply(_ library: FixtureLibrary, screen: PerchDebugScreen?) {
+        if ImageBench.enabled { TimelineDiskCache.clearAll() }
         let client = FixtureXClient(library: library, longPostFirst: screen == .longpost)
         AppModel.shared.installDebugSession(client: client, viewer: library.viewer)
     }

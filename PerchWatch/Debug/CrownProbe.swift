@@ -105,4 +105,25 @@ private struct CrownProbeMarker: View {
             .accessibilityValue(Text(verbatim: box.text))
     }
 }
+
+/// `probe.images`: the image benchmark's counters, refreshed twice a second.
+struct ImageBenchMarker: View {
+    @State private var text = "-"
+
+    var body: some View {
+        Text(verbatim: "images")
+            .font(.system(size: 1))
+            .foregroundStyle(.clear)
+            .frame(width: 1, height: 1)
+            .allowsHitTesting(false)
+            .accessibilityIdentifier("probe.images")
+            .accessibilityValue(Text(verbatim: text))
+            .task {
+                while !Task.isCancelled {
+                    text = await ImageBench.summary()
+                    try? await Task.sleep(for: .milliseconds(500))
+                }
+            }
+    }
+}
 #endif

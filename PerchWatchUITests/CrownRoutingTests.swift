@@ -876,6 +876,33 @@ final class CrownRoutingTests: XCTestCase {
         for i in 0..<5 { shot("41-glow-pop-\(i)") }
     }
 
+    /// IMG / IMGF: is each picture there when its post scrolls in? Reads `probe.images`
+    /// after the same reading session over the same simulated 150 KB/s link: calm
+    /// scrolling (IMG) and quick flicks (IMGF).
+    func test58_imagesReady() {
+        for (id, velocity, pause) in [("IMG", XCUIGestureVelocity.default, 1.6), ("IMGF", .fast, 0.4)]
+        where Self.selected(id) {
+            for i in 1...Self.iterations {
+                let app = XCUIApplication()
+                app.launchArguments = ["-PerchFixtures", "YES", "-homeKind", "forYou", "-crownVariant", Self.variant,
+                                       "-PerchImageBench", "\(id)\(i)x\(Int(Date().timeIntervalSince1970))"]
+                app.launch()
+                self.app = app
+                Thread.sleep(forTimeInterval: 9)
+                if i == 1 { shot("80-\(id)-start") }
+                for swipe in 0..<16 {
+                    app.swipeUp(velocity: velocity)
+                    Thread.sleep(forTimeInterval: pause)
+                    if i == 1, swipe % 5 == 2 { shot("81-\(id)-\(swipe)") }
+                }
+                Thread.sleep(forTimeInterval: 1)
+                let value = element("probe.images").value as? String ?? "unreadable"
+                report(id, i, "DATA", note: value)
+                app.terminate()
+            }
+        }
+    }
+
     /// SHOT5: every leading button side by side: feed, menu, accounts popup, pushed
     /// screens, profile popup, a post inside it, and the other feed's title.
     func test56_leadingButtons() {

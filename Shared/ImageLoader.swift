@@ -122,7 +122,13 @@ final class ImageLoader: @unchecked Sendable {
             await removeFromDisk(url)
         }
         let startedAt = Date()
+        #if DEBUG
+        let (downloaded, response): (Data, URLResponse) = url.host == ImageBench.host
+            ? (try await ImageBench.fetch(url), URLResponse())
+            : try await session.data(from: url)
+        #else
         let (downloaded, response) = try await session.data(from: url)
+        #endif
         // Images are most of the traffic: let the link-speed estimate see them.
         TransferMonitor.shared.record(bytes: downloaded.count, over: Date().timeIntervalSince(startedAt))
         if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
@@ -439,6 +445,16 @@ struct RemoteImage: View {
             image = nil
             return
         }
+        #if DEBUG
+        let appearedAt = Date()
+        let readyAtOnce = image != nil || ImageLoader.shared.cached(url, maxPixel: maxPixel) != nil
+        ImageBench.appeared(url, ready: readyAtOnce)
+        defer {
+            if !readyAtOnce {
+                if image != nil { ImageBench.arrived(url, after: Date().timeIntervalSince(appearedAt)) } else { ImageBench.left(url) }
+            }
+        }
+        #endif
         // The view starts with a cached image (see `init`: the full one, or the
         // feed-sized fallback); never blank it, only replace it when the full
         // image has arrived.
