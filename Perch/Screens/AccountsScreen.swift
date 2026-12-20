@@ -10,6 +10,11 @@ struct AccountsScreen: View {
     @State private var sheet: Sheet?
     @State private var working = false
     @State private var path: [Page] = []
+    /// Where the accounts' card really begins: the bird stands on it, whatever gap this
+    /// iOS version puts above a section.
+    @State private var card: CGRect?
+    @Environment(\.dynamicTypeSize) private var typeSize
+    private let birdSize: CGFloat = 132
 
     private enum Sheet: String, Identifiable {
         case login, paste
@@ -31,7 +36,15 @@ struct AccountsScreen: View {
                 .listSectionSpacing(0)
 
                 Section {
-                    ForEach(app.accounts) { row($0) }
+                    ForEach(app.accounts) { account in
+                        let first = account.id == app.accounts.first?.id
+                        row(account)
+                            .listRowBackground(
+                                Color(.secondarySystemGroupedBackground)
+                                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("screen")) } action: {
+                                        if first { card = $0 }
+                                    })
+                    }
                     Menu {
                         Button("Log in with X") { sheet = .login }
                         Button("Paste cookies") { sheet = .paste }
@@ -48,7 +61,18 @@ struct AccountsScreen: View {
                 }
             }
             .scrollContentBackground(.hidden)
+            .overlay(alignment: .topLeading) {
+                if let card {
+                    let bird = PerchedBird(mood: status.mood, size: birdSize)
+                    bird
+                        .offset(x: card.maxX - birdSize - 14, y: card.minY - birdSize * PerchedBird.heightRatio + 1)
+                        .allowsHitTesting(false)
+                }
+            }
+            .coordinateSpace(.named("screen"))
             .background(Theme.sky.ignoresSafeArea())
+            // Nothing in it on this screen; it only pushed everything down.
+            .toolbarVisibility(.hidden, for: .navigationBar)
             .navigationDestination(for: Page.self) { page in
                 switch page {
                 case .face: WatchFacePage()
@@ -100,13 +124,10 @@ struct AccountsScreen: View {
             }
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading)
-            PerchedBird(mood: status.mood, size: 132)
-                .frame(maxWidth: .infinity, alignment: .trailing)
-                .padding(.trailing, 18)
-                // Beside the words where they leave room, never over them.
-                .padding(.top, 4)
+            // Room for the bird, drawn over the list in `body`.
+            Color.clear.frame(height: birdSize * PerchedBird.heightRatio)
         }
-        .padding(.top, 8)
+        .padding(.top, 28)
     }
 
     private struct Status {
@@ -184,9 +205,10 @@ struct AccountsScreen: View {
                         Text("@" + user.screenName).font(.subheadline).foregroundStyle(.secondary)
                     }
                 }
-                .lineLimit(1)
+                .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
                 Spacer(minLength: 8)
-                if active {
+                // With one account there is nothing to tell apart.
+                if active, app.accounts.count > 1 {
                     Image(systemName: "checkmark")
                         .font(.body.weight(.semibold))
                         .foregroundStyle(Theme.accent)

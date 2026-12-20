@@ -28,7 +28,7 @@ struct WelcomeScreen: View {
             // The panel's colour goes on below the screen's edge, the sky above it.
             VStack(spacing: 0) {
                 Theme.sky
-                Color(.systemBackground)
+                Color(.systemBackground).frame(height: 120)
             }
             .ignoresSafeArea()
         }

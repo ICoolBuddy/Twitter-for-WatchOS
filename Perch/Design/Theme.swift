@@ -30,7 +30,7 @@ extension View {
     /// Every other button that is not a plain list row.
     @ViewBuilder func quietAction() -> some View {
         if #available(iOS 26.0, *) {
-            buttonStyle(.glass)
+            buttonStyle(.glass).tint(.primary)
         } else {
             buttonStyle(.bordered)
         }

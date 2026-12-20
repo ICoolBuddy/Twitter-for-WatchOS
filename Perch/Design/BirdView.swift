@@ -133,12 +133,13 @@ struct BirdView: View {
 struct PerchedBird: View {
     var mood: BirdView.Mood = .happy
     var size: CGFloat = 120
+    static let heightRatio: CGFloat = 0.62
 
     /// The bird's body spans y 196–790 of the drawing's 1024.
     var body: some View {
         BirdView(mood: mood, showsBranch: false)
             .frame(width: size, height: size)
             .offset(y: size * (1024 - 788) / 1024)
-            .frame(width: size, height: size * 0.62, alignment: .bottom)
+            .frame(width: size, height: size * Self.heightRatio, alignment: .bottom)
     }
 }
