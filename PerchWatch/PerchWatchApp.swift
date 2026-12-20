@@ -137,7 +137,7 @@ struct WatchRootView: View {
                         // replacing watchOS' chevron so it could act on touch-down, and
                         // the replacement is what the pop animates from the wrong slot.
                         // The system chevron stays visible; `BackCornerTap` (below) is
-                        // the 56×52 touch-down target on top of it, so the control still
+                        // the 56×56 touch-down target on top of it, so the control still
                         // works while the list is decelerating.
                         RouteView(route: route, pop: { nav.back() })
                     }

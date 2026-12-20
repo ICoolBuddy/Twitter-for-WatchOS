@@ -15,7 +15,8 @@ extension View {
         if #available(watchOS 26.0, iOS 26.0, *) {
             glassEffect(.regular.tint(tint).interactive(interactive), in: shape)
         } else {
-            background(tint ?? Color.white.opacity(0.12), in: shape)
+            // Pills that only tell something can lie over a bright photo: dark, as before.
+            background(tint ?? (interactive ? Color.white.opacity(0.12) : Color.black.opacity(0.6)), in: shape)
                 .overlay(shape.strokeBorder(Color.white.opacity(0.18), lineWidth: 0.5))
         }
     }
