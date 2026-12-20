@@ -128,7 +128,11 @@ struct FixtureXClient: XClient {
 
     func userTweets(userId: String, includeReplies: Bool, cursor: String?) async throws -> TimelinePage {
         guard cursor == nil else { return TimelinePage(items: [], topCursor: nil, bottomCursor: nil) }
-        return XParser.timeline(library.userTweetsJSON)
+        // The home posts follow, so a profile has a video and a GIF to open (S30).
+        var page = XParser.timeline(library.userTweetsJSON)
+        let ids = Set(page.items.map(\.id))
+        page.items += library.home.items.filter { !ids.contains($0.id) }
+        return page
     }
 
     // crown-lab: Likes / Bookmarks serve the home posts so the pushed lists are long

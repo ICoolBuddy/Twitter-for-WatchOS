@@ -777,6 +777,90 @@ final class CrownRoutingTests: XCTestCase {
         }
     }
 
+    /// S28 (review 2026-12-20, SH-1): the corner back on a saved post must return to the
+    /// Saved list, not pop the list underneath and land on the menu.
+    func test50_S28_savedDetailCornerBack() {
+        scenario("S28", probe: "saved") {
+            guard self.tap("post.open." + FixtureID.photoPost),
+                  self.probe("post").waitForExistence(timeout: 10) else {
+                return .blocked("the post page did not open")
+            }
+            self.settle()
+            // Saved posts survive a relaunch: only the first iteration has to save it.
+            let save = self.app.buttons["Save for offline"]
+            if save.exists { save.tap(); self.settle() }
+            self.app.coordinate(withNormalizedOffset: CGVector(dx: 0.10, dy: 0.11)).tap()
+            self.settle()
+            guard self.pushFromMenu("menu.saved", probe: "saved") else {
+                return .blocked("could not push Saved from the menu")
+            }
+            self.settle()
+            self.app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.6)).tap()
+            let remove = self.app.buttons["Remove from saved"]
+            var tries = 0
+            while !remove.exists, tries < 5 {
+                self.settle()
+                if self.app.navigationBars["Saved post"].exists { break }
+                tries += 1
+            }
+            guard remove.exists || self.app.navigationBars["Saved post"].exists else {
+                return .blocked("the saved post did not open")
+            }
+            self.app.coordinate(withNormalizedOffset: CGVector(dx: 0.10, dy: 0.11)).tap()
+            Thread.sleep(forTimeInterval: 1.5)
+            if self.onScreen("menu") { return .blocked("BUG the corner back skipped the Saved list (menu)") }
+            guard self.onScreen("saved"), !remove.exists else {
+                return .blocked("BUG still on the saved post, or elsewhere (\(self.pagerNote()))")
+            }
+            return .ready("saved post, corner back to the Saved list")
+        }
+    }
+
+    /// S29 (SH-2): an edge swipe on a 2-deep stack (menu, Likes, post) pops exactly one
+    /// screen, although the system pop and `SwipeBack` can both see the drag.
+    func test51_S29_edgeSwipePopsOne() {
+        scenario("S29", probe: "likes") {
+            guard self.pushFromMenu("menu.likes", probe: "likes") else {
+                return .blocked("could not push Likes from the menu")
+            }
+            self.settle()
+            guard self.tap("post.open." + FixtureID.photoPost),
+                  self.probe("post").waitForExistence(timeout: 10) else {
+                return .blocked("the post page did not open")
+            }
+            self.settle()
+            let start = self.app.coordinate(withNormalizedOffset: CGVector(dx: 0.01, dy: 0.55))
+            let end = self.app.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.55))
+            start.press(forDuration: 0.05, thenDragTo: end)
+            Thread.sleep(forTimeInterval: 1.5)
+            if self.onScreen("menu") { return .blocked("BUG one edge swipe popped two screens") }
+            guard !self.probe("post").exists else { return .blocked("BUG the edge swipe did not pop") }
+            return .ready("edge swipe popped one screen")
+        }
+    }
+
+    /// S30 (w-media-1): close a video opened inside the profile sheet -> crown on the sheet.
+    func test52_S30_sheetVideoThenCrown() {
+        scenario("S30", probe: "profile") {
+            guard self.tap("avatar." + FixtureID.photoPost),
+                  self.probe("profile").waitForExistence(timeout: 10) else {
+                return .blocked("the profile sheet did not open")
+            }
+            self.settle()
+            guard self.openViewer(tile: "media.tile." + FixtureID.videoPost + ".0") else {
+                return .blocked("the video tile in the sheet never became tappable")
+            }
+            self.rotate()
+            self.settle()
+            guard let how = self.closeViewer() else { return .blocked("BUG the viewer would not close") }
+            self.settle()
+            guard self.probe("profile").exists else {
+                return .blocked("BUG closing the video closed the sheet too (\(self.pagerNote()))")
+            }
+            return .ready("video in the sheet, closed by \(how)")
+        }
+    }
+
     /// SHOT2: screenshots of a pushed screen's toolbar (the "old glass back shows"
     /// report) and of a profile sheet.
     func test44_navBarShots() {
@@ -1046,6 +1130,7 @@ final class CrownRoutingTests: XCTestCase {
         "menu.likes": "Likes",
         "menu.notifications": "Notifications",
         "menu.bookmarks": "Bookmarks",
+        "menu.saved": "Saved",
     ]
 
     /// Taps the first on-screen, hittable element whose label is (or starts with) `label`.
