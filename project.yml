@@ -54,6 +54,7 @@ targets:
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
         ITSAppUsesNonExemptEncryption: false
         LSRequiresIPhoneOS: true
+        NSPhotoLibraryAddUsageDescription: Perch saves photos and videos you choose from posts to your Photo Library.
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: $(PERCH_BUNDLE_ID)
@@ -63,7 +64,7 @@ targets:
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
       configs:
         Release:
-          EXCLUDED_SOURCE_FILE_NAMES: "PhoneDebug.swift FixtureXClient.swift *_*.json home_timeline.json notifications.json"
+          EXCLUDED_SOURCE_FILE_NAMES: "PhoneDebug.swift PhoneFixtureClient.swift PhoneFixtures.swift FixtureXClient.swift *_*.json home_timeline.json notifications.json"
   PerchWatch:
     type: application
     platform: watchOS

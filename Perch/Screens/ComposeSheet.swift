@@ -13,6 +13,7 @@ struct ComposeSheet: View {
     @State private var loadedKey: String?
     @State private var sending = false
     @State private var failure: ComposeFailure?
+    @FocusState private var writing: Bool
 
     private var target: XTweet? { replyTo?.displayed }
     private var targetId: String? { target?.id }
@@ -50,6 +51,7 @@ struct ComposeSheet: View {
                 let saved = ComposeDraft.load(key: draftKey)
                 if text != saved { text = saved }
                 loadedKey = draftKey
+                writing = true
             }
             .onChange(of: text) { _, newValue in
                 // Do not write the previous target's text into the next draft while loading.
@@ -86,6 +88,7 @@ struct ComposeSheet: View {
         ZStack(alignment: .topLeading) {
             TextEditor(text: $text)
                 .font(.body)
+                .focused($writing)
                 .scrollContentBackground(.hidden)
                 .background(Color(.systemBackground))
                 .disabled(sending)

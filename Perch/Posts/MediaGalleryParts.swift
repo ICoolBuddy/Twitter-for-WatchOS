@@ -192,6 +192,8 @@ private struct GalleryVideoPage: View {
     }
 
     private func start() {
+        // Opened full screen on purpose: play with sound, also with the silent switch on.
+        if media.type != .gif { try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback) }
         if let player {
             player.play()
             return
@@ -208,5 +210,8 @@ private struct GalleryVideoPage: View {
 
     private func stop() {
         player?.pause()
+        guard media.type != .gif else { return }
+        // Give music that was playing before back its turn.
+        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
     }
 }

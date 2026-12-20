@@ -81,6 +81,9 @@ jobs:
           PY
           sips -Z 1200 shots/*.png > /dev/null 2>&1 || true
           ls shots
+      - name: Check that light and dark screenshots really differ
+        if: always()
+        run: if [ -d shots ]; then python3 scripts/check_shots.py shots; fi
       - uses: actions/upload-artifact@v6
         if: always()
         with:

@@ -439,6 +439,11 @@ extension AppModel {
         badge = XBadgeCounts(notifications: 0, dms: 0)
         stateLoaded = true
     }
+
+    /// UI-test harness only: show the "session expired" state without touching the store.
+    func debugSetSessionExpired(_ expired: Bool) {
+        sessionExpired = expired
+    }
 }
 #endif
 

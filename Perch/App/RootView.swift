@@ -8,6 +8,18 @@ struct RootView: View {
     @EnvironmentObject private var toasts: ToastCenter
 
     var body: some View {
+        #if DEBUG
+        content
+            .phoneDebugRoot()
+            .onAppear {
+                if PhoneDebug.wantsExpiredSession { app.debugSetSessionExpired(true) }
+            }
+        #else
+        content
+        #endif
+    }
+
+    private var content: some View {
         Group {
             if !app.stateLoaded {
                 LaunchView()

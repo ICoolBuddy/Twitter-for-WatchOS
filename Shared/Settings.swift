@@ -84,9 +84,9 @@ enum DraftStore {
 /// X's standard post limit. The watch cannot edit a failed text in place, so it is
 /// checked before sending; the message says how far over it is and where to fix it.
 enum TweetText {
-    static let limit = 280
-
+    /// X's own count: a link is 23, an emoji or CJK character 2.
     static func tooLong(_ text: String) -> String? {
-        text.count > limit ? "Too long · \(text.count)/\(limit) — not sent" : nil
+        let length = PostLength.weightedLength(of: text)
+        return length > PostLength.limit ? "Too long · \(length)/\(PostLength.limit), not sent" : nil
     }
 }

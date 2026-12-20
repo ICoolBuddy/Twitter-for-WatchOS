@@ -787,7 +787,7 @@ final class CrownRoutingTests: XCTestCase {
             }
             self.settle()
             // Saved posts survive a relaunch: only the first iteration has to save it.
-            let save = self.app.buttons["Save for offline"]
+            let save = self.app.buttons.matching(NSPredicate(format: "label == %@", "Save for offline")).firstMatch
             if save.exists { save.tap(); self.settle() }
             self.app.coordinate(withNormalizedOffset: CGVector(dx: 0.10, dy: 0.11)).tap()
             self.settle()
@@ -847,7 +847,8 @@ final class CrownRoutingTests: XCTestCase {
                 return .blocked("the profile sheet did not open")
             }
             self.settle()
-            guard self.openViewer(tile: "media.tile." + FixtureID.videoPost + ".0") else {
+            guard self.slowScrollTap("media.tile." + FixtureID.videoPost + ".0", fromTop: false),
+                  self.element("media.viewer").waitForExistence(timeout: 10) else {
                 return .blocked("the video tile in the sheet never became tappable")
             }
             self.rotate()
@@ -1117,7 +1118,7 @@ final class CrownRoutingTests: XCTestCase {
         settle()
         guard onScreen("menu") else { return false }
         let label = Self.menuLabels[row] ?? row
-        guard tapLabel(label, attempts: 1) || tap(row, attempts: 1) || tapLabel(label) else {
+        guard slowScrollTap(row, label: label, fromTop: false) || slowScrollTap(row, label: label) else {
             print("CROWNDEBUG menu row \(row) / '\(label)' not found; buttons: " +
                   app.buttons.allElementsBoundByIndex.prefix(30)
                     .map { "\($0.identifier)|\($0.label)" }.joined(separator: ", "))
@@ -1132,6 +1133,29 @@ final class CrownRoutingTests: XCTestCase {
         "menu.bookmarks": "Bookmarks",
         "menu.saved": "Saved",
     ]
+
+    /// Finds a row by slow half-screen drags from the top: a flick skips rows, and a
+    /// short list never shows the skipped ones again.
+    private func slowScrollTap(_ identifier: String, label: String? = nil, fromTop: Bool = true) -> Bool {
+        if fromTop { app.swipeDown(); app.swipeDown(); settle() }
+        let query = NSPredicate(format: "identifier == %@ OR label == %@", identifier, label ?? identifier)
+        for _ in 0..<12 {
+            let screen = app.frame
+            for c in app.descendants(matching: .any).matching(query).allElementsBoundByIndex where c.exists {
+                let f = c.frame
+                guard f.width > 0, f.midX > screen.minX, f.midX < screen.maxX,
+                      f.midY > screen.minY + screen.height * 0.22, f.midY < screen.maxY - screen.height * 0.10
+                else { continue }
+                c.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+                return true
+            }
+            let from = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.75))
+            let to = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.40))
+            from.press(forDuration: 0.05, thenDragTo: to, withVelocity: .slow, thenHoldForDuration: 0.2)
+            Thread.sleep(forTimeInterval: 0.4)
+        }
+        return false
+    }
 
     /// Taps the first on-screen, hittable element whose label is (or starts with) `label`.
     private func tapLabel(_ label: String, attempts: Int = 6) -> Bool {

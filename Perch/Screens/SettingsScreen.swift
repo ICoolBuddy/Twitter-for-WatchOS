@@ -5,7 +5,6 @@ import XKit
 struct SettingsScreen: View {
     @EnvironmentObject private var toasts: ToastCenter
     @AppStorage(PerchSettings.autoRefreshOnOpen) private var autoRefreshOnOpen = true
-    @AppStorage(PerchSettings.backgroundVideo) private var backgroundVideo = true
 
     @State private var cacheBytes: Int64?
     @State private var confirmClear = false
@@ -14,7 +13,6 @@ struct SettingsScreen: View {
     var body: some View {
         List {
             readingSection
-            videosSection
             storageSection
             aboutSection
         }
@@ -36,16 +34,6 @@ struct SettingsScreen: View {
             Text("Reading")
         } footer: {
             Text("When off, Home shows saved posts until you pull to refresh.")
-        }
-    }
-
-    private var videosSection: some View {
-        Section {
-            Toggle("Keep playing in the background", isOn: $backgroundVideo)
-        } header: {
-            Text("Videos")
-        } footer: {
-            Text("Videos keep playing when you leave Perch or lock the screen, with controls on the Lock Screen and in Control Center.")
         }
     }
 
