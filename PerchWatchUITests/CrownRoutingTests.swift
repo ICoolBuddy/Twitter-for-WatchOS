@@ -903,6 +903,34 @@ final class CrownRoutingTests: XCTestCase {
         }
     }
 
+    /// SHOT6: every screen with buttons of its own, for the look of them.
+    func test59_buttonShots() {
+        guard Self.selected("SHOT6") else { return }
+        launch()
+        shot("90-feed")
+        app.swipeUp(velocity: .slow)
+        settle()
+        shot("91-feed-actions")
+        for (i, _) in (0..<3).enumerated() { app.swipeUp(velocity: .slow); settle(); shot("92-feed-\(i)") }
+        app.swipeDown(velocity: .fast); app.swipeDown(velocity: .fast)
+        settle()
+        guard tap("avatar." + FixtureID.photoPost) else { XCTFail("no avatar"); return }
+        _ = probe("profile").waitForExistence(timeout: 10)
+        app.swipeUp(velocity: .slow)
+        settle()
+        shot("93-profile-follow")
+        for (row, label) in [("menu.notifications", "Notifications"), ("menu.search", "Search"),
+                             ("menu.saved", "Saved"), ("menu.settings", "Settings")] {
+            launch()
+            guard tap("chrome.menuToggle", attempts: 1) else { XCTFail("no menu button"); return }
+            settle()
+            guard slowScrollTap(row, label: label, fromTop: false) else { XCTFail("no \(label) row"); continue }
+            settle(); settle()
+            shot("94-\(label)")
+            for i in 0..<(label == "Settings" ? 6 : 1) { app.swipeUp(velocity: .slow); settle(); shot("95-\(label)-\(i)") }
+        }
+    }
+
     /// SHOT5: every leading button side by side: feed, menu, accounts popup, pushed
     /// screens, profile popup, a post inside it, and the other feed's title.
     func test56_leadingButtons() {
@@ -949,6 +977,35 @@ final class CrownRoutingTests: XCTestCase {
         settle()
         shot("69-after-close-while-scrolling")
         XCTAssertFalse(probe("profile").exists, "the profile did not close while scrolling")
+    }
+
+    /// S31 (owner, 2026-12-20): in an opened post, the author's picture went back to the
+    /// feed instead of opening the profile. Taps its top, middle and bottom; reports the
+    /// frame, so the row says where the picture is.
+    func test57_S31_avatarInOpenedPost() {
+        guard Self.selected("S31") else { return }
+        for (i, dy) in [0.2, 0.5, 0.8].enumerated() {
+            launch()
+            guard tap("post.open." + FixtureID.photoPost), probe("post").waitForExistence(timeout: 10) else {
+                report("S31", i + 1, "BLOCKED", note: "the post did not open"); app.terminate(); continue
+            }
+            settle()
+            let copies = app.descendants(matching: .any)
+                .matching(identifier: "avatar." + FixtureID.photoPost).allElementsBoundByIndex
+            guard let avatar = copies.last(where: { $0.exists && $0.frame.width > 0 && app.frame.contains($0.frame) }) else {
+                report("S31", i + 1, "BLOCKED", note: "no avatar on the post"); app.terminate(); continue
+            }
+            let f = avatar.frame
+            app.coordinate(withNormalizedOffset: CGVector(dx: f.midX / app.frame.width,
+                                                          dy: (f.minY + f.height * dy) / app.frame.height)).tap()
+            let opened = probe("profile").waitForExistence(timeout: 5)
+            shot("70-avatar-tap-\(i)")
+            report("S31", i + 1, opened ? "MOVED" : "STILL",
+                   note: "avatar y \(Int(f.minY))-\(Int(f.maxY)), tapped at \(dy): "
+                       + (opened ? "profile opened" : (probe("post").exists ? "nothing opened" : "went back to the feed")))
+            XCTAssertTrue(opened, "the author's picture did not open the profile")
+            app.terminate()
+        }
     }
 
     /// SHOT2: screenshots of a pushed screen's toolbar (the "old glass back shows"

@@ -216,7 +216,8 @@ struct BackCornerTap: View {
 
     var body: some View {
         Color.clear
-            .frame(width: 56, height: 52)
+            // The button is 35 pt at (15, 18); posts start at 68 pt on 46 mm.
+            .frame(width: 56, height: 56)
             .contentShape(Rectangle())
             // Touch-DOWN, not a tap: while a list is decelerating watchOS spends the
             // first touch stopping the scroll, so the tap-up never reaches a control.
@@ -232,6 +233,11 @@ struct BackCornerTap: View {
                     }
             )
             .accessibilityHidden(true)
+            // From the corner of the *display*: inside the safe area it started 80 pt down,
+            // under the button, over the author's picture. Tapping that went back
+            // (owner, 2026-12-20; S31).
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .ignoresSafeArea()
     }
 }
 
