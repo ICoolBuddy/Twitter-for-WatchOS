@@ -124,8 +124,8 @@ struct PostDetailView: View {
         }
         let fallbackFocal = tweet.displayed
         // `weak`: the list keeps these closures, so a strong capture would leak it.
-        list.onPage = { [weak list = self.list] items in
-            ImageLoader.shared.prefetchFeed(items.displayTweets)
+        list.keepPicturesReady()
+        list.onPage = { [weak list = self.list] _ in
             // Keep the offline copy current with every page (encoded off the main thread).
             guard let list, head.thread != nil else { return }
             OfflineCache.save(ThreadPage(focal: head.thread?.focal ?? fallbackFocal,

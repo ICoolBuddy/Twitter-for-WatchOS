@@ -31,12 +31,31 @@ final class ImageLoader: @unchecked Sendable {
     private let session: URLSession
     /// `Caches/perch-img` — downloaded bytes keyed by a hash of the URL (see `fileStem`).
     private let diskDir: URL?
-    /// Serial queue for all disk work. `lastTrim` is only read/written on it.
+    /// Serial queue for writes, deletes and trimming. `lastTrim` is only read/written on it.
     private let ioQueue = DispatchQueue(label: "com.perch.imageloader.disk", qos: .utility)
+    /// Reads have their own queue: a picture the reader is waiting for must not stand in
+    /// line behind the files being saved. (Writes are atomic, so a read never sees half.)
+    private let readQueue = DispatchQueue(label: "com.perch.imageloader.read", qos: .userInitiated,
+                                          attributes: .concurrent)
     private var lastTrim = Date.distantPast
     /// Downloads in flight, keyed like the memory cache.
     private let inflightLock = NSLock()
-    private var inflight: [String: Task<CGImage, Error>] = [:]
+    private var inflight: [String: Flight] = [:]
+
+    /// One running load and how many callers still want it (both guarded by `inflightLock`).
+    private final class Flight {
+        var task: Task<CGImage, Error>!
+        var waiters = 1
+        /// The network part, once it exists, so a row coming on screen can speed up a
+        /// download that started as a preload.
+        var transfer: URLSessionTask?
+        var urgent: Bool
+        init(urgent: Bool) { self.urgent = urgent }
+    }
+
+    /// Pictures at most this big (profile pictures, tiny previews) always finish: they are
+    /// a few KB and will be needed again. Bigger ones stop when nobody waits for them.
+    private static let alwaysFinishPixels = 200
 
     final class CGImageBox {
         let image: CGImage
@@ -87,7 +106,8 @@ final class ImageLoader: @unchecked Sendable {
 
     /// Returns the decoded image: memory cache, then disk cache, then the network
     /// (downloaded bytes are written to the disk cache before decoding).
-    func load(_ url: URL, maxPixel: Int) async throws -> CGImage {
+    /// - Parameter urgent: the picture is on screen (preloads pass false and give way).
+    func load(_ url: URL, maxPixel: Int, urgent: Bool = true) async throws -> CGImage {
         let k = key(url, maxPixel)
         if let c = cache.object(forKey: k) { return c.image }
         // Saved (offline) media: decode straight from the local file.
@@ -99,19 +119,64 @@ final class ImageLoader: @unchecked Sendable {
             cache.setObject(CGImageBox(image), forKey: k, cost: image.bytesPerRow * image.height)
             return image
         }
-        // One download per image: the visible row and the prefetcher (or two rows
+        // One download per image: the visible row and the preloader (or two rows
         // showing the same avatar) share a single request.
-        let task: Task<CGImage, Error> = inflightLock.withLock {
-            if let running = inflight[k as String] { return running }
-            let created = Task<CGImage, Error> { try await self.fetchAndDecode(url, maxPixel: maxPixel, key: k) }
-            inflight[k as String] = created
+        let name = k as String
+        let flight: Flight = inflightLock.withLock {
+            if let running = inflight[name] {
+                running.waiters += 1
+                if urgent, !running.urgent {
+                    running.urgent = true
+                    running.transfer?.priority = URLSessionTask.highPriority
+                }
+                return running
+            }
+            let created = Flight(urgent: urgent)
+            created.task = Task(priority: urgent ? .userInitiated : .utility) {
+                defer { self.landed(created, name) }
+                return try await self.fetchAndDecode(url, maxPixel: maxPixel, key: k, flight: created)
+            }
+            inflight[name] = created
             return created
         }
-        defer { inflightLock.withLock { inflight[k as String] = nil } }
-        return try await task.value
+        return try await withTaskCancellationHandler {
+            try await flight.task.value
+        } onCancel: {
+            self.abandon(flight, name, maxPixel: maxPixel)
+        }
     }
 
-    private func fetchAndDecode(_ url: URL, maxPixel: Int, key k: NSString) async throws -> CGImage {
+    private func landed(_ flight: Flight, _ name: String) {
+        inflightLock.withLock { if inflight[name] === flight { inflight[name] = nil } }
+    }
+
+    /// A row scrolled away before its picture arrived. When nobody else waits for it the
+    /// download stops, so it no longer competes with the pictures on screen. Removed in
+    /// the same step: a row that comes back starts a new load, never joins a dying one.
+    private func abandon(_ flight: Flight, _ name: String, maxPixel: Int) {
+        inflightLock.withLock {
+            flight.waiters -= 1
+            guard flight.waiters <= 0, maxPixel > Self.alwaysFinishPixels else { return }
+            if inflight[name] === flight { inflight[name] = nil }
+            flight.task.cancel()
+        }
+    }
+
+    /// The bytes, at the priority the flight has (and may still be given later).
+    private func download(_ url: URL, flight: Flight) async throws -> (Data, URLResponse) {
+        #if DEBUG
+        if url.host == ImageBench.host { return (try await ImageBench.fetch(url), URLResponse()) }
+        #endif
+        let observer = TransferObserver { [weak self] transfer in
+            self?.inflightLock.withLock {
+                flight.transfer = transfer
+                transfer.priority = flight.urgent ? URLSessionTask.highPriority : URLSessionTask.lowPriority
+            }
+        }
+        return try await session.data(for: URLRequest(url: url), delegate: observer)
+    }
+
+    private func fetchAndDecode(_ url: URL, maxPixel: Int, key k: NSString, flight: Flight) async throws -> CGImage {
         if isPermanentFailure(url) { throw URLError(.badServerResponse) }
         if let bytes = await diskData(for: url) {
             if let img = Self.downsample(bytes, maxPixel: maxPixel) {
@@ -122,13 +187,7 @@ final class ImageLoader: @unchecked Sendable {
             await removeFromDisk(url)
         }
         let startedAt = Date()
-        #if DEBUG
-        let (downloaded, response): (Data, URLResponse) = url.host == ImageBench.host
-            ? (try await ImageBench.fetch(url), URLResponse())
-            : try await session.data(from: url)
-        #else
-        let (downloaded, response) = try await session.data(from: url)
-        #endif
+        let (downloaded, response) = try await download(url, flight: flight)
         // Images are most of the traffic: let the link-speed estimate see them.
         TransferMonitor.shared.record(bytes: downloaded.count, over: Date().timeIntervalSince(startedAt))
         if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
@@ -139,10 +198,10 @@ final class ImageLoader: @unchecked Sendable {
             markPermanentFailure(url)
             throw URLError(.cannotDecodeContentData)
         }
-        // Only bytes that really decode go to the disk cache; anything else would
-        // fail forever (and make the prefetcher skip the URL).
-        await storeOnDisk(downloaded, for: url)
         cache.setObject(CGImageBox(img), forKey: k, cost: img.bytesPerRow * img.height)
+        // Only bytes that really decode go to the disk cache; anything else would
+        // fail forever. Not waited for: the picture is ready now.
+        ioQueue.async { self.writeDisk(downloaded, for: url) }
         return img
     }
 
@@ -156,44 +215,97 @@ final class ImageLoader: @unchecked Sendable {
         prefetchItems(urls.map { (url: $0, maxPixel: maxPixel) })
     }
 
-    /// Warms the exact images a feed page is about to display, so prefetch and display
-    /// share cache keys: each post's author avatar, the first media's tiny preview and
-    /// the full feed image (see `feedImage(for:)`).
+    /// Warms the exact images a feed page is about to display. For work with a budget
+    /// (background refresh); a list on screen uses `lookAhead`.
     @discardableResult
     func prefetchFeed(_ tweets: [XTweet]) -> Task<Void, Never> {
-        var items: [(url: URL, maxPixel: Int)] = []
+        prefetchItems(Self.pictures(of: Array(tweets.prefix(LinkBudget.prefetchPostCount))))
+    }
+
+    typealias Picture = (url: URL, maxPixel: Int)
+
+    /// Every picture these posts show in a list, in reading order, with the decode size
+    /// their rows ask for (the same cache key, or the row would still start grey).
+    static func pictures(of tweets: [XTweet]) -> [Picture] {
+        var items: [Picture] = []
         var seen = Set<String>()
         func add(_ url: URL?, _ maxPixel: Int) {
-            guard let url else { return }
-            guard seen.insert("\(maxPixel)|\(url.absoluteString)").inserted else { return }
-            items.append((url: url, maxPixel: maxPixel))
+            guard let url, seen.insert("\(maxPixel)|\(url.absoluteString)").inserted else { return }
+            items.append((url, maxPixel))
         }
-        // Adaptive: on a slow (Bluetooth-relayed) link or before anything was measured
-        // only warm the few posts about to be visible; on a fast one the whole page.
-        for tweet in tweets.prefix(LinkBudget.prefetchPostCount) {
-            let t = tweet.displayed
-            // `Avatar` shows the `_bigger` variant at feed size (44 pt): warm only
-            // that one (warming the `_normal` one too doubled avatar traffic).
-            add(t.author.avatarLargeURL ?? t.author.avatarURL, Int(44 * 2.5))
-            let media = t.media
-            if media.count >= 2, media.allSatisfy({ $0.type == .photo }) {
-                // Grid tiles (FeedPostView.gridTile).
-                for m in media.prefix(4) {
-                    add(m.previewURL, 200)
-                    add(m.feedURL, 300)
-                }
+        func addMedia(_ media: [XMedia], cappedAt height: CGFloat?) {
+            if height == nil, media.count >= 2, media.allSatisfy({ $0.type == .photo }) {
+                for m in media.prefix(4) { add(m.feedURL, gridPixels) }       // FeedPostView.gridTile
             } else if let first = media.first {
-                add(first.previewURL, 200)
-                let feed = Self.feedImage(for: first)
-                add(feed.url, feed.maxPixel)
+                let image = feedImage(for: first, cappedAt: height)
+                add(image.url, image.maxPixel)
             }
         }
-        return prefetchItems(items)
+        for tweet in tweets {
+            let t = tweet.displayed
+            // `Avatar` shows the `_bigger` variant at feed size (44 pt).
+            add(t.author.avatarLargeURL ?? t.author.avatarURL, avatarPixels)
+            addMedia(t.media, cappedAt: nil)
+            // A quoted post shows one capped thumbnail and no profile picture.
+            if let quoted = t.quotedTweet?.value { addMedia(quoted.media, cappedAt: quotedMediaHeight) }
+        }
+        return items
     }
+
+    /// Decode size of one tile of a photo grid.
+    static let gridPixels = 300
+    /// Height cap of the thumbnail inside a quoted post, and in a notification.
+    static let quotedMediaHeight: CGFloat = 80
+    static let notificationMediaHeight: CGFloat = 90
+    /// Decode size of the profile picture in a post (44 pt).
+    static let avatarPixels = Int(44 * 2.5)
+
+    /// The reader is at some row of a list: have the pictures of the rows around it
+    /// decoded, and the files of the ones further down on disk. Called for every row that
+    /// appears; the newest call replaces what earlier ones were still waiting to load.
+    func lookAhead(near: [Picture], far: [Picture]) {
+        Task(priority: .utility) { await Self.lookahead.want(near, then: far) }
+    }
+
+    /// The same for list rows: posts, conversations and people.
+    static func pictures(of items: [TimelineItem]) -> [Picture] {
+        items.flatMap { item -> [Picture] in
+            if case .user(let u) = item {
+                return (u.avatarLargeURL ?? u.avatarURL).map { [($0, avatarPixels)] } ?? []
+            }
+            return pictures(of: item.tweets)
+        }
+    }
+
+    /// The pictures of notification rows: up to three small profile pictures, one thumbnail.
+    static func pictures(of notifications: [XNotification]) -> [Picture] {
+        notifications.flatMap { n -> [Picture] in
+            var out: [Picture] = n.users.prefix(3).compactMap { u in u.avatarURL.map { ($0, Int(24 * 2.5)) } }
+            if let first = n.tweet?.media.first {
+                out.append(feedImage(for: first, cappedAt: notificationMediaHeight))
+            }
+            return out
+        }
+    }
+
+    private static let lookahead = Lookahead()
+
+    /// What the lookahead still has to do for one picture.
+    fileprivate func isDecoded(_ p: Picture) -> Bool { cache.object(forKey: key(p.url, p.maxPixel)) != nil }
+    fileprivate func isOnDisk(_ p: Picture) -> Bool { hasDiskData(for: p.url) }
+    fileprivate func isHopeless(_ p: Picture) -> Bool { isPermanentFailure(p.url) }
 
     /// The URL and decode size the feed uses for one media item. Aspect ratios below
     /// 0.9 (screenshots) use the 1200 px "medium" image decoded tall enough to stay
     /// sharp at full width; everything else uses the 680 px "small" one at 450 px.
+    static func feedImage(for media: XMedia, cappedAt height: CGFloat?) -> (url: URL, maxPixel: Int) {
+        let base = feedImage(for: media)
+        // A capped thumbnail (quote, notification: 80–90 pt tall) decodes smaller: the feed
+        // size of a tall screenshot is megabytes of the memory cache.
+        guard let height else { return base }
+        return (base.url, min(base.maxPixel, max(200, Int(height * 2.5))))
+    }
+
     static func feedImage(for media: XMedia) -> (url: URL, maxPixel: Int) {
         let ratio = media.aspectRatio
         if ratio < 0.9 {
@@ -216,7 +328,7 @@ final class ImageLoader: @unchecked Sendable {
                             await Self.prefetchGate.release()
                             return
                         }
-                        _ = try? await self.load(item.url, maxPixel: item.maxPixel)
+                        _ = try? await self.load(item.url, maxPixel: item.maxPixel, urgent: false)
                         await Self.prefetchGate.release()
                     }
                 }
@@ -257,7 +369,7 @@ final class ImageLoader: @unchecked Sendable {
 
     private func diskData(for url: URL) async -> Data? {
         await withCheckedContinuation { (cont: CheckedContinuation<Data?, Never>) in
-            ioQueue.async { cont.resume(returning: self.readDisk(url)) }
+            readQueue.async { cont.resume(returning: self.readDisk(url)) }
         }
     }
 
@@ -270,21 +382,14 @@ final class ImageLoader: @unchecked Sendable {
         }
     }
 
-    private func storeOnDisk(_ data: Data, for url: URL) async {
-        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            ioQueue.async {
-                self.writeDisk(data, for: url)
-                cont.resume()
-            }
-        }
-    }
-
-    /// Runs on `ioQueue`.
+    /// Runs on `readQueue`.
     private func readDisk(_ url: URL) -> Data? {
         guard let file = diskFile(for: url) else { return nil }
         guard let data = try? Data(contentsOf: file) else { return nil }
         // LRU: bump the modification date on every hit.
-        try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: file.path)
+        ioQueue.async {
+            try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: file.path)
+        }
         return data
     }
 
@@ -338,6 +443,60 @@ final class ImageLoader: @unchecked Sendable {
         ] as CFDictionary
         return CGImageSourceCreateThumbnailAtIndex(src, 0, opts)
     }
+}
+
+/// Keeps the pictures around the reader ready. Holds one list of wishes, nearest first: a
+/// new position replaces it, so a fast scroll never leaves a queue of pictures nobody will
+/// look at. At most three run at once, at low priority; what is already running finishes
+/// (it was the nearest a moment ago).
+private actor Lookahead {
+    private var near: [ImageLoader.Picture] = []
+    private var far: [ImageLoader.Picture] = []
+    private var running = 0
+    private static let limit = 3
+
+    func want(_ near: [ImageLoader.Picture], then far: [ImageLoader.Picture]) {
+        self.near = near
+        self.far = far
+        pump()
+    }
+
+    private func next() -> ImageLoader.Picture? {
+        let loader = ImageLoader.shared
+        while !near.isEmpty {
+            let p = near.removeFirst()
+            if !loader.isDecoded(p), !loader.isHopeless(p) { return p }
+        }
+        while !far.isEmpty {
+            let p = far.removeFirst()
+            // On disk is enough this far away: decoding it now would push the pictures on
+            // screen out of the memory cache.
+            if !loader.isDecoded(p), !loader.isOnDisk(p), !loader.isHopeless(p) { return p }
+        }
+        return nil
+    }
+
+    private func pump() {
+        while running < Self.limit, let p = next() {
+            running += 1
+            Task(priority: .utility) {
+                _ = try? await ImageLoader.shared.load(p.url, maxPixel: p.maxPixel, urgent: false)
+                self.finished()
+            }
+        }
+    }
+
+    private func finished() {
+        running -= 1
+        pump()
+    }
+}
+
+/// Hands over a data task as soon as URLSession creates it (to set its priority).
+private final class TransferObserver: NSObject, URLSessionTaskDelegate {
+    private let onCreate: (URLSessionTask) -> Void
+    init(onCreate: @escaping (URLSessionTask) -> Void) { self.onCreate = onCreate }
+    func urlSession(_ session: URLSession, didCreateTask task: URLSessionTask) { onCreate(task) }
 }
 
 /// Caps concurrent background downloads. Requests that arrive while the slots are
@@ -476,7 +635,8 @@ struct RemoteImage: View {
                 // A 4xx or undecodable body will not get better: no retries (the loader
                 // remembers it too). Only a flaky link is worth three attempts.
                 if let u = error as? URLError,
-                   ![.timedOut, .networkConnectionLost, .notConnectedToInternet,
+                   // `.cancelled`: the shared download was given up just as this row joined it.
+                   ![.cancelled, .timedOut, .networkConnectionLost, .notConnectedToInternet,
                      .cannotConnectToHost, .cannotFindHost, .dnsLookupFailed].contains(u.code) {
                     failed = true
                     return
@@ -497,6 +657,10 @@ struct RemoteImage: View {
             placeholder = c
             return
         }
+        // The picture itself is often here within a moment (preloaded, or on disk): only
+        // spend a second download on the preview when it is not.
+        try? await Task.sleep(for: .milliseconds(150))
+        guard !Task.isCancelled, image == nil else { return }
         placeholder = try? await ImageLoader.shared.load(placeholderURL, maxPixel: Self.placeholderPixels)
     }
 }
@@ -506,7 +670,10 @@ struct Avatar: View {
     var size: CGFloat = 24
 
     var body: some View {
-        RemoteImage(url: size > 40 ? user.avatarLargeURL : user.avatarURL, maxPixel: Int(size * 2.5))
+        // Any other size starts from the feed's copy when that is in memory: opening a
+        // profile from a post showed a grey disc first, for a picture already on screen.
+        RemoteImage(url: size > 40 ? user.avatarLargeURL : user.avatarURL, maxPixel: Int(size * 2.5),
+                    fallbackURL: user.avatarLargeURL, fallbackMaxPixel: ImageLoader.avatarPixels)
             .frame(width: size, height: size)
             .clipShape(Circle())
             .accessibilityHidden(true)

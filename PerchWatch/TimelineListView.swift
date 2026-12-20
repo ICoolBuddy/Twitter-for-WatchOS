@@ -89,9 +89,7 @@ struct TimelineListView: View {
                 return (p.items, p.bottomCursor, p.topCursor)
             }
         }
-        list.onPage = { items in
-            ImageLoader.shared.prefetchFeed(items.displayTweets)
-        }
+        list.keepPicturesReady()
         list.skip = { $0.isFiller }
     }
 }

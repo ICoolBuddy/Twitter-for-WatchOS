@@ -18,10 +18,21 @@ final class PagedList<Item: Identifiable & Hashable>: ObservableObject {
         case failed(XError)
     }
 
-    /// Start loading the next page when a row this close to the end appears.
-    static var prefetchDistance: Int { 8 }
-
-    @Published private(set) var items: [Item] = []
+    @Published private(set) var items: [Item] = [] {
+        didSet {
+            var index: [Item.ID: Int] = [:]
+            index.reserveCapacity(items.count)
+            for (i, item) in items.enumerated() { index[item.id] = i }
+            position = index
+        }
+    }
+    /// Row number of every item, so a row that appears knows where it is without a search.
+    private var position: [Item.ID: Int] = [:]
+    /// The last row that appeared (its id: rows move when newer posts go on top).
+    private var readerAt: Item.ID?
+    /// Called when the reader moved or the list changed: the rows around the reader
+    /// (nearest first) and the ones after those, so their pictures can be ready.
+    var onPosition: ((_ near: [Item], _ far: [Item]) -> Void)?
     @Published private(set) var isLoading = false
     /// True only while `refresh()` runs (not while loading further pages).
     @Published private(set) var isRefreshing = false
@@ -92,7 +103,10 @@ final class PagedList<Item: Identifiable & Hashable>: ObservableObject {
         if !cached.isEmpty, lastUpdated == nil { lastUpdated = savedAt }
         let usable = cached.filter { skip?($0) != true }
         items = usable
-        if !usable.isEmpty { onPage?(Array(usable.prefix(8))) }
+        if !usable.isEmpty {
+            onPage?(Array(usable.prefix(8)))
+            announcePosition()
+        }
     }
 
     /// Clears everything, including the cursor. Used when the account or the
@@ -102,6 +116,7 @@ final class PagedList<Item: Identifiable & Hashable>: ObservableObject {
         loadTask?.cancel()
         loadTask = nil
         items = []
+        readerAt = nil
         cursor = nil
         topCursor = nil
         reachedEnd = false
@@ -156,6 +171,7 @@ final class PagedList<Item: Identifiable & Hashable>: ObservableObject {
             hasLoadedFirstPage = true
             onFirstPage?(fresh, page.top)
             onPage?(fresh)
+            announcePosition()
         } catch is CancellationError {
         } catch {
             let e = XError.from(error)
@@ -196,6 +212,7 @@ final class PagedList<Item: Identifiable & Hashable>: ObservableObject {
             hasLoadedFirstPage = true
             onFirstPage?(Array(items.prefix(40)), topCursor)
             onPage?(fresh)
+            announcePosition()
         } catch is CancellationError {
         } catch {
             let e = XError.from(error)
@@ -236,15 +253,30 @@ final class PagedList<Item: Identifiable & Hashable>: ObservableObject {
         return lastFailure != .refresh
     }
 
+    /// Tells `onPosition` which rows matter now.
+    func announcePosition() {
+        guard let onPosition, !items.isEmpty else { return }
+        let at = readerAt.flatMap { position[$0] } ?? 0
+        let ahead = LinkBudget.lookahead
+        let nearEnd = min(items.count, at + 1 + ahead.near)
+        // Two rows back as well: turning round must not be grey either.
+        let near = Array(items[at..<nearEnd]) + items[max(0, at - 2)..<at].reversed()
+        onPosition(near, Array(items[nearEnd..<min(items.count, nearEnd + ahead.far)]))
+    }
+
     /// Call from a row's `onAppear`; loads the next page when the row is near the end.
     func loadMoreIfNeeded(current item: Item) {
-        guard !isLoading, !isRefreshing, !reachedEnd, !blocksPaging else { return }
-        // O(1): only the row at the prefetch threshold arms the next page. The old
-        // firstIndex(where:) scanned up to 400 rows for every row that appeared.
-        let trigger = items.count > Self.prefetchDistance
-            ? items[items.count - Self.prefetchDistance].id
-            : items.last?.id
-        guard item.id == trigger else { return }
+        guard let row = position[item.id] else { return }
+        readerAt = item.id
+        announcePosition()
+        loadMoreIfNeeded(row: row)
+    }
+
+    /// Any row close enough asks, not one exact row: if a refresh was running when that
+    /// one row appeared, the list stopped growing until the reader scrolled back over it.
+    private func loadMoreIfNeeded(row: Int) {
+        guard !isLoading, !isRefreshing, !reachedEnd, !blocksPaging,
+              row >= items.count - LinkBudget.pagingDistance else { return }
         if cursor == nil {
             // Rows seeded from the disk have no cursor of their own (e.g. "Refresh when
             // opening" is off): the first page is how paging starts, instead of a dead end.
@@ -263,7 +295,13 @@ final class PagedList<Item: Identifiable & Hashable>: ObservableObject {
         let gen = generation
         loadTask = Task { [weak self] in
             guard let self else { return }
+            let before = self.items.count
             await self.loadMore(cursor: cursor, generation: gen)
+            // A short page (or a fast reader): still close to the end, so keep going. Only
+            // when this page added something, or an endless run of duplicates would loop.
+            guard gen == self.generation, !Task.isCancelled, self.items.count > before,
+                  let at = self.readerAt.flatMap({ self.position[$0] }) else { return }
+            self.loadMoreIfNeeded(row: at)
         }
     }
 
@@ -292,7 +330,10 @@ final class PagedList<Item: Identifiable & Hashable>: ObservableObject {
                 }
                 current.append(contentsOf: fresh)
                 items = current
-                if !fresh.isEmpty { onPage?(fresh) }
+                if !fresh.isEmpty {
+                    onPage?(fresh)
+                    announcePosition()
+                }
                 self.cursor = page.cursor
                 topCursor = page.top ?? topCursor
                 // X answered: an older "couldn't refresh" is no longer true.
@@ -334,6 +375,18 @@ final class PagedList<Item: Identifiable & Hashable>: ObservableObject {
     private func dedupe(_ xs: [Item]) -> [Item] {
         var seen = Set<Item.ID>()
         return xs.filter { seen.insert($0.id).inserted }
+    }
+}
+
+extension PagedList where Item == TimelineItem {
+    /// Every list of posts: the pictures of the rows around the reader are loaded before
+    /// the rows scroll in. `active`: false while another page of the pager is on screen.
+    func keepPicturesReady(while active: @escaping @MainActor () -> Bool = { true }) {
+        onPosition = { near, far in
+            guard active() else { return }
+            ImageLoader.shared.lookAhead(near: ImageLoader.pictures(of: near),
+                                         far: ImageLoader.pictures(of: far))
+        }
     }
 }
 

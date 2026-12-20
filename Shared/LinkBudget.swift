@@ -24,6 +24,22 @@ enum LinkBudget {
         return bytes / rate > seconds
     }
 
+    /// How many rows from the end of a list the next page is asked for. Slow or not yet
+    /// measured: earlier, the answer takes longer. (It was 8 always, and a reader who
+    /// scrolled at a normal pace met the spinner at the bottom.)
+    static var pagingDistance: Int {
+        guard let rate = bytesPerSecond, rate >= slowBytesPerSecond else { return 14 }
+        return 10
+    }
+
+    /// How many rows below the reader have their pictures decoded, and how many more have
+    /// the files on disk. Rows, not a whole page: pictures nobody scrolls to cost battery.
+    static var lookahead: (near: Int, far: Int) {
+        if ProcessInfo.processInfo.isLowPowerModeEnabled { return (4, 0) }
+        guard let rate = bytesPerSecond, rate >= slowBytesPerSecond else { return (6, 6) }
+        return (8, 14)
+    }
+
     /// How many posts of a feed page to warm images for.
     static var prefetchPostCount: Int {
         guard let rate = bytesPerSecond else { return 6 }     // unknown: a handful

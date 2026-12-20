@@ -374,9 +374,7 @@ struct ProfileContent: View {
             let p = try await client.userTweets(userId: userId, includeReplies: false, cursor: cursor)
             return (p.items, p.bottomCursor, p.topCursor)
         }
-        list.onPage = { items in
-            ImageLoader.shared.prefetchFeed(items.displayTweets)
-        }
+        list.keepPicturesReady()
         list.onFirstPage = { items, _ in
             // Per account: a cached profile carries that account's like/bookmark flags.
             TimelineDiskCache.save(items, scope: .profile(account: account, userId: userId))

@@ -118,12 +118,7 @@ struct HomeView: View {
             .onChange(of: isActive, initial: true) { _, active in
                 visibility.isActive = active
                 // Arriving on this feed: warm what it is about to show.
-                if active, !list.isEmpty {
-                    // Only the posts the prefetcher will actually warm: building
-                    // displayTweets over 400 items was a visible pop-time hitch.
-                    let warm = Array(list.items.prefix(LinkBudget.prefetchPostCount))
-                    ImageLoader.shared.prefetchFeed(warm.displayTweets)
-                }
+                if active { list.announcePosition() }
             }
         }
     }

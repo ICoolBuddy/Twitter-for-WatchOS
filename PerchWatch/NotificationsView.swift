@@ -103,6 +103,9 @@ struct NotificationsView: View {
             let p = try await client.notifications(kind, cursor: cursor)
             return (p.notifications, p.bottomCursor, p.topCursor)
         }
+        list.onPosition = { near, far in
+            ImageLoader.shared.lookAhead(near: ImageLoader.pictures(of: near), far: ImageLoader.pictures(of: far))
+        }
         let cacheName = self.cacheName
         list.onFirstPage = { items, top in
             if !items.isEmpty {
@@ -183,7 +186,7 @@ struct NotificationRow: View {
                         onMedia(MediaTarget(media: t.media, startIndex: 0,
                                             title: t.author.name, caption: t.text))
                     } label: {
-                        MediaThumb(media: t.media[0], extraCount: t.media.count - 1, maxHeight: 90)
+                        MediaThumb(media: t.media[0], extraCount: t.media.count - 1, maxHeight: ImageLoader.notificationMediaHeight)
                             .frame(maxWidth: .infinity)
                     }
                     .buttonStyle(.swipeSafe)

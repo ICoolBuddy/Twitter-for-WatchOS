@@ -238,9 +238,7 @@ struct MediaThumb: View {
     /// size of a tall screenshot is up to 1400 px, megabytes of the 24 MB cache. Same URL,
     /// so the disk cache is still shared.
     private var image: (url: URL, maxPixel: Int) {
-        let base = ImageLoader.feedImage(for: media)
-        guard let maxHeight else { return base }
-        return (base.url, min(base.maxPixel, max(200, Int(maxHeight * 2.5))))
+        ImageLoader.feedImage(for: media, cappedAt: maxHeight)
     }
     #else
     /// Tall images (screenshots) are shown full width, so their long side needs far more
@@ -295,7 +293,7 @@ struct QuotedTweetView: View {
                 Text(tweet.tombstoneText ?? "").font(.footnote).foregroundStyle(.secondary)
             } else {
                 Text(tweet.text).font(.footnote).lineLimit(4)
-                if let m = tweet.media.first { MediaThumb(media: m, maxHeight: 80) }
+                if let m = tweet.media.first { MediaThumb(media: m, maxHeight: ImageLoader.quotedMediaHeight) }
             }
         }
         .padding(6)

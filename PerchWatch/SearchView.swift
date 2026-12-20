@@ -125,7 +125,7 @@ struct SearchView: View {
             let page = try await client.search(q, product: p, cursor: cursor)
             return (page.items, page.bottomCursor, page.topCursor)
         }
-        list.onPage = { items in ImageLoader.shared.prefetchFeed(items.displayTweets) }
+        list.keepPicturesReady()
         list.skip = { $0.isFiller }
         Task { await list.refresh() }
     }

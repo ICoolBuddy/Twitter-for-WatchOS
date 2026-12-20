@@ -49,12 +49,8 @@ struct HomeFeedSetup {
             TimelineDiskCache.save(items, scope: scope)
             ComplicationPublisher.feedRefreshed(k, items: items)
         }
-        list.onPage = { items in
-            // Both feeds stay alive in the pager: only the one on screen warms images.
-            guard visibility.isActive else { return }
-            let warm = Array(items.prefix(LinkBudget.prefetchPostCount))
-            ImageLoader.shared.prefetchFeed(warm.displayTweets)
-        }
+        // Both feeds stay alive in the pager: only the one on screen loads pictures.
+        list.keepPicturesReady(while: { visibility.isActive })
         list.skip = { $0.isFiller }
     }
 
