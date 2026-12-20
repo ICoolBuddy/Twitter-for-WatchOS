@@ -41,7 +41,7 @@ struct AccountsScreen: View {
                         row(account)
                             .listRowBackground(
                                 Color(.secondarySystemGroupedBackground)
-                                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("screen")) } action: {
+                                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: {
                                         if first { card = $0 }
                                     })
                     }
@@ -61,15 +61,19 @@ struct AccountsScreen: View {
                 }
             }
             .scrollContentBackground(.hidden)
-            .overlay(alignment: .topLeading) {
-                if let card {
-                    let bird = PerchedBird(mood: status.mood, size: birdSize)
-                    bird
-                        .offset(x: card.maxX - birdSize - 14, y: card.minY - birdSize * PerchedBird.heightRatio + 1)
-                        .allowsHitTesting(false)
+            .overlay {
+                GeometryReader { here in
+                    // Both in screen coordinates: the list reaches under the status bar,
+                    // this overlay does not.
+                    if let card {
+                        let origin = here.frame(in: .global).origin
+                        PerchedBird(mood: status.mood, size: birdSize)
+                            .offset(x: card.maxX - origin.x - birdSize - 14,
+                                    y: card.minY - origin.y - birdSize * PerchedBird.heightRatio + 1)
+                    }
                 }
+                .allowsHitTesting(false)
             }
-            .coordinateSpace(.named("screen"))
             .background(Theme.sky.ignoresSafeArea())
             // Nothing in it on this screen; it only pushed everything down.
             .toolbarVisibility(.hidden, for: .navigationBar)
@@ -127,7 +131,7 @@ struct AccountsScreen: View {
             // Room for the bird, drawn over the list in `body`.
             Color.clear.frame(height: birdSize * PerchedBird.heightRatio)
         }
-        .padding(.top, 28)
+        .padding(.top, 4)
     }
 
     private struct Status {
