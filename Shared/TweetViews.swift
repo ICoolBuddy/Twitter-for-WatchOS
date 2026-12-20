@@ -365,10 +365,16 @@ struct PostActionRow: View {
     var body: some View {
         let s = posts.state(for: tweet)
         VStack(spacing: 2) {
+            // Equal gaps between the four, whatever their numbers: each button is as wide
+            // as what it shows. (Four equal columns, with a fixed box for every number,
+            // left a visible hole after a short count and around the bookmark.)
             HStack(spacing: 0) {
                 replyButton
+                Spacer(minLength: 4)
                 repostButton(s)
+                Spacer(minLength: 4)
                 likeButton(s)
+                Spacer(minLength: 4)
                 bookmarkButton(s)
             }
             .font(Metrics.actionFont)
@@ -430,14 +436,12 @@ struct PostActionRow: View {
             send(text)
         })
         .buttonStyle(.swipeSafe)
-        .frame(maxWidth: .infinity)
         .disabled(sendingReply)
         .accessibilityLabel("Reply")
         #else
         // TextFieldLink is watchOS-only and the iPhone has no reply composer: show the
         // count, not a button that does nothing.
         glyph("bubble.left", active: false, color: .secondary, count: tweet.replyCount + sentReplies)
-            .frame(maxWidth: .infinity)
             .accessibilityLabel("\(tweet.replyCount + sentReplies) replies")
         #endif
     }
@@ -449,7 +453,6 @@ struct PostActionRow: View {
             glyph("arrow.2.squarepath", active: s.retweeted, color: .green, count: s.retweetCount)
         }
         .buttonStyle(.swipeSafe)
-        .frame(maxWidth: .infinity)
         .accessibilityLabel(s.retweeted ? "Undo repost" : "Repost")
         .accessibilityValue(s.retweetCount > 0 ? "\(s.retweetCount)" : "")
     }
@@ -461,7 +464,6 @@ struct PostActionRow: View {
             glyph(s.liked ? "heart.fill" : "heart", active: s.liked, color: .pink, count: s.likeCount)
         }
         .buttonStyle(.swipeSafe)
-        .frame(maxWidth: .infinity)
         .accessibilityLabel(s.liked ? "Unlike" : "Like")
         .accessibilityValue(s.likeCount > 0 ? "\(s.likeCount)" : "")
     }
@@ -473,7 +475,6 @@ struct PostActionRow: View {
             glyph(s.bookmarked ? "bookmark.fill" : "bookmark", active: s.bookmarked, color: .blue, count: nil)
         }
         .buttonStyle(.swipeSafe)
-        .frame(maxWidth: .infinity)
         .accessibilityLabel(s.bookmarked ? "Remove bookmark" : "Bookmark")
     }
 
@@ -481,22 +482,24 @@ struct PostActionRow: View {
         HStack(spacing: 4) {
             Image(systemName: name)
                 .font(.system(size: 17 * scale))
+                .fixedSize()
                 .frame(height: 19 * scale)
             if let count, count > 0 {
-                // Bounded and shrinkable: long counts ("999K", "1.2M") used to
-                // push past their quarter and overlap the neighbouring action.
+                // Shrinks when the row is full (four long counts, large text) instead of
+                // overlapping the next button.
                 Text(count.compact)
                     .font(.system(size: 12 * scale, weight: .medium))
                     .monospacedDigit()
                     .lineLimit(1)
                     .minimumScaleFactor(0.5)
-                    .frame(maxWidth: 30, alignment: .leading)
             }
         }
         .foregroundStyle(active ? color : Color.secondary)
-        .frame(maxWidth: .infinity)
         .frame(height: 44)
+        // 8 pt of the gap on each side belong to the button too (sideways only).
+        .padding(.horizontal, 8)
         .contentShape(Rectangle())
+        .padding(.horizontal, -8)
     }
 
     /// Sends the reply right away; the keyboard/dictation is the system one opened
