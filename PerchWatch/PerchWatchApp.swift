@@ -95,14 +95,29 @@ struct WatchRootView: View {
     /// own the crown) exactly while it is the last element of this path.
     @StateObject private var nav = Navigator()
     @ObservedObject private var launchTarget = LaunchTarget.shared
+    @AppStorage(PerchSettings.accent) private var accentRaw = AccentChoice.blue.rawValue
     /// Held, not observed: only `ScreenGlow` redraws when loading starts or stops.
     @State private var glow = LoadingGlow()
 
     /// Waits for the session: a cold start from the watch face gets here before it is read.
     private func openRequestedScreen() {
-        guard launchTarget.openNotifications, app.canBrowse else { return }
-        launchTarget.openNotifications = false
-        if nav.path.last != .notifications { nav.path = [.notifications] }
+        guard app.canBrowse else { return }
+        if launchTarget.openNotifications {
+            launchTarget.openNotifications = false
+            if nav.path.last != .notifications { nav.path = [.notifications] }
+        }
+        if let feed = launchTarget.openFeed {
+            launchTarget.openFeed = nil
+            nav.path = []
+            pager.go(feed.kind == .following ? 2 : 1)
+            guard let id = feed.post else { return }
+            // The post the face showed is in that feed's offline copy.
+            let scope = app.homeCacheScope(feed.kind)
+            Task {
+                let tweet = await TimelineDiskCache.loadAsync(scope).displayTweets.first { $0.id == id }
+                if let tweet, nav.path.isEmpty { nav.path = [.post(IdentifiedRoute(tweet))] }
+            }
+        }
     }
 
     var body: some View {
@@ -190,11 +205,13 @@ struct WatchRootView: View {
             }
         }
         .environment(\.loadingGlow, glow)
+        .tint((AccentChoice(rawValue: accentRaw) ?? .blue).color)
         .animation(.easeInOut(duration: 0.2), value: app.sessionExpired)
         .onOpenURL { url in
-            if url.scheme == "perch", url.host == "notifications" { launchTarget.openNotifications = true }
+            launchTarget.handle(url)
         }
         .onChange(of: launchTarget.openNotifications, initial: true) { _, _ in openRequestedScreen() }
+        .onChange(of: launchTarget.openFeed, initial: true) { _, _ in openRequestedScreen() }
         // Logout: do not restore the old stack when the next session appears.
         .onChange(of: app.canBrowse) { _, canBrowse in
             if !canBrowse { nav.path = [] }
@@ -246,6 +263,20 @@ struct BackCornerTap: View {
 final class LaunchTarget: ObservableObject {
     static let shared = LaunchTarget()
     @Published var openNotifications = false
+    /// A feed's complication was tapped, on this post (nil = just the feed).
+    struct Feed: Equatable { var kind: HomeKind; var post: String? }
+    @Published var openFeed: Feed?
+
+    /// `perch://notifications`, `perch://feed/<forYou|following>[/<post id>]`.
+    func handle(_ url: URL) {
+        guard url.scheme == "perch" else { return }
+        if url.host == "notifications" { openNotifications = true }
+        if url.host == "feed" {
+            let parts = url.pathComponents.filter { $0 != "/" }
+            guard let kind = parts.first.flatMap(HomeKind.init(rawValue:)) else { return }
+            openFeed = Feed(kind: kind, post: parts.count > 1 ? parts[1] : nil)
+        }
+    }
 }
 
 /// The pushed-screen stack. `back()` is one state mutation, so a pop cannot
@@ -308,8 +339,11 @@ struct SessionExpiredBanner: View {
 final class PagerControl: ObservableObject {
     @Published var page = 1
     var lastFeed = 1
+    /// Somebody already chose a page (a complication, before the pager appeared).
+    private(set) var wasMoved = false
 
     func go(_ target: Int) {
+        wasMoved = true
         guard target != page else { return }
         withAnimation(.easeInOut(duration: 0.2)) { page = target }
     }
@@ -441,7 +475,7 @@ private struct FeedNamePill: View {
         }
         .onChange(of: page) { _, page in
             hideTask?.cancel()
-            guard page != 0 else {
+            guard page != 0, PerchSettings.isOn(PerchSettings.feedPopup) else {
                 withAnimation(.easeOut(duration: 0.15)) { shown = nil }
                 return
             }
@@ -518,11 +552,13 @@ struct RootPager: View {
             // from a pushed screen made the pager flash while it settled.
             guard !didStart else { return }
             didStart = true
-            // A cold start always opens For You (the owner's choice), whatever feed
-            // was open when the app was last used.
-            control.page = 1
-            control.lastFeed = 1
-            kindRaw = HomeKind.forYou.rawValue
+            // Settings > Feed > "Start on"; For You unless the reader chose otherwise.
+            let choice = StartFeed(rawValue: UserDefaults.standard.string(forKey: PerchSettings.startFeed) ?? "") ?? .forYou
+            let following = choice == .following || (choice == .last && kindRaw == HomeKind.following.rawValue)
+            // Unless a complication already asked for a feed.
+            if !control.wasMoved { control.page = following ? 2 : 1 }
+            control.lastFeed = control.page == 2 ? 2 : 1
+            kindRaw = (control.lastFeed == 2 ? HomeKind.following : .forYou).rawValue
             syncVisibility()
         }
         .onChange(of: scenePhase) { _, phase in
@@ -648,6 +684,8 @@ struct RouteView: View {
             SearchView()
         case .settings:
             WatchSettingsView()
+        case .settingsPage(let page):
+            SettingsPageView(page: page)
         case .debugLog:
             DebugLogView()
         }
@@ -672,7 +710,7 @@ struct OnboardingView: View {
                     sync.syncNow()
                 } label: {
                     Label("Sync from iPhone", systemImage: "iphone.and.arrow.forward")
-                        .glassWideButton(tint: .accentColor)
+                        .glassWideButton(tint: AccentChoice.current.color)
                 }
                 .buttonStyle(.swipeSafe)
                 Text(sync.statusText).font(.caption2).foregroundStyle(.secondary).multilineTextAlignment(.center)

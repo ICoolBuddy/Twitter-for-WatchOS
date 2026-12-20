@@ -903,6 +903,38 @@ final class CrownRoutingTests: XCTestCase {
         }
     }
 
+    /// SHOT7: every Settings page, the text size at work, and the complications.
+    func test60_settingsShots() {
+        guard Self.selected("SHOT7") else { return }
+        launch()
+        guard tap("chrome.menuToggle", attempts: 1) else { XCTFail("no menu button"); return }
+        settle()
+        guard slowScrollTap("menu.settings", label: "Settings", fromTop: false) else { XCTFail("no Settings row"); return }
+        settle()
+        shot("96-settings")
+        for page in ["display", "feed", "notifications", "battery", "sound", "account", "debug"] {
+            guard slowScrollTap("settings." + page) else { XCTFail("no \(page) row"); continue }
+            settle()
+            shot("97-\(page)-0")
+            for i in 1...(page == "display" ? 4 : 2) { app.swipeUp(velocity: .slow); settle(); shot("97-\(page)-\(i)") }
+            _ = tapSystemBack()
+            settle()
+        }
+        app.terminate()
+        // Big bold text, small photos, another colour: straight from the stored settings.
+        launch(extra: ["-textScale", "1.4", "-boldText", "YES", "-photoStyle", "small", "-accentChoice", "orange"])
+        shot("98-custom-feed")
+        app.swipeUp(velocity: .slow)
+        settle()
+        shot("98-custom-feed-2")
+        guard tap("chrome.menuToggle", attempts: 1) else { return }
+        settle()
+        shot("98-custom-menu")
+        app.terminate()
+        launch(extra: ["-PerchScreen", "faces"])
+        shot("99-complications")
+    }
+
     /// SHOT6: every screen with buttons of its own, for the look of them.
     func test59_buttonShots() {
         guard Self.selected("SHOT6") else { return }

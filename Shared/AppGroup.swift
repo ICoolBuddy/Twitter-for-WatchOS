@@ -6,6 +6,22 @@ import Foundation
 /// Defined in this one file so the Watch app and the `PerchWidget` extension
 /// compile exactly the same type (the widget target only adds this file from
 /// `Shared/`, not the whole folder).
+/// One post or notification on the watch face.
+struct ComplicationItem: Codable, Equatable, Sendable {
+    var id: String
+    var title: String
+    var text: String
+    var date: Date?
+}
+
+/// The widget kinds. The app fetches only for the ones that are really on a watch face.
+enum ComplicationKind {
+    static let overview = "PerchComplication"       // the original: never rename it
+    static let forYou = "PerchForYou"
+    static let following = "PerchFollowing"
+    static let notifications = "PerchNotifications"
+}
+
 struct ComplicationSnapshot: Codable, Equatable, Sendable {
     var unread: Int
     var author: String?
@@ -13,6 +29,14 @@ struct ComplicationSnapshot: Codable, Equatable, Sendable {
     var updated: Date
     /// Nobody is logged in. Optional: snapshots written by older builds lack it.
     var signedOut: Bool?
+    /// The newest few, newest first. Optional for the same reason.
+    var forYou: [ComplicationItem]?
+    var following: [ComplicationItem]?
+    var notes: [ComplicationItem]?
+    /// The reader turned notification checks off: say that, not "nothing new".
+    var checksOff: Bool?
+    /// Whose posts these are, so another account's notifications never linger.
+    var account: String?
 
     var isSignedOut: Bool { signedOut == true }
 

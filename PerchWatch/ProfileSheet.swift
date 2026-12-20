@@ -268,7 +268,7 @@ struct ProfileContent: View {
                     if followBusy { ProgressView().fixedSize() }
                     Text(following ? "Following" : "Follow")
                 }
-                .glassWideButton(tint: following ? nil : .accentColor)
+                .glassWideButton(tint: following ? nil : AccentChoice.current.color)
             }
             .buttonStyle(.swipeSafe)
             .disabled(followBusy)

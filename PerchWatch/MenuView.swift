@@ -37,9 +37,9 @@ struct MenuView: View {
                         if app.badge.notifications > 0 {
                             Text(app.badge.notifications > 99 ? "99+" : "\(app.badge.notifications)")
                                 .font(.system(size: 12, weight: .bold))
-                                .foregroundStyle(.white)
+                                .foregroundStyle(AccentChoice.current.textColor)
                                 .padding(.horizontal, 6).padding(.vertical, 1)
-                                .background(Color.blue, in: Capsule())
+                                .background(AccentChoice.current.color, in: Capsule())
                         }
                     }
                 }
@@ -95,6 +95,7 @@ struct MenuView: View {
                     Label("Settings", systemImage: "gearshape")
                 }
                 .buttonStyle(.swipeSafeRow)
+                .accessibilityIdentifier("menu.settings")
             }
         }
         // No navigationTitle: the root navigation bar only carries the pager's

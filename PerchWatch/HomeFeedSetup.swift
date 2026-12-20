@@ -47,7 +47,7 @@ struct HomeFeedSetup {
         list.alreadySeen = { seen.wasSeen($0) }
         list.onFirstPage = { items, _ in
             TimelineDiskCache.save(items, scope: scope)
-            ComplicationPublisher.feedRefreshed(k, items: items)
+            ComplicationPublisher.feedRefreshed()
         }
         // Both feeds stay alive in the pager: only the one on screen loads pictures.
         list.keepPicturesReady(while: { visibility.isActive })

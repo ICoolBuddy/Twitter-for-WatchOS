@@ -217,11 +217,14 @@ struct FeedPostView: View {
     var onReplySent: (() -> Void)? = nil
 
     @State private var expanded = false
-    @AppStorage(PerchSettings.textSize) private var textSizeRaw = PerchTextSize.medium.rawValue
+    @AppStorage(PerchSettings.boldText) private var boldText = false
+    @AppStorage(PerchSettings.photos) private var photosRaw = PhotoStyle.large.rawValue
+    @AppStorage(PerchSettings.showActions) private var actionsInLists = true
+    @AppStorage(PerchSettings.textScale) private var storedScale = 1.0
 
     /// Settings → Text size, as a multiplier of the Parrot 19 pt body.
     private var textScale: CGFloat {
-        (PerchTextSize(rawValue: textSizeRaw) ?? .medium).scale
+        CGFloat(storedScale)
     }
 
     private var t: XTweet { tweet.displayed }
@@ -233,7 +236,7 @@ struct FeedPostView: View {
     }
     private var metaFont: Font { .system(size: compact ? 12 : 15 * textScale) }
     private var bodyFont: Font {
-        compact ? .system(size: 15) : .system(size: 19 * textScale)
+        .system(size: compact ? 15 * textScale : 19 * textScale, weight: boldText ? .semibold : .regular)
     }
     private var bannerFont: CGFloat { compact ? 12 : 13 * textScale }
     private var lineFont: CGFloat { (compact ? 12 : 13) * textScale }
@@ -282,7 +285,8 @@ struct FeedPostView: View {
                     .font(.system(size: 12 * textScale))
                     .foregroundStyle(.secondary)
                 }
-                if showActions {
+                // The opened post always has its buttons.
+                if showActions, actionsInLists || !linkToPost {
                     PostActionRow(tweet: t, onReplySent: onReplySent)
                 }
             }
@@ -361,7 +365,27 @@ struct FeedPostView: View {
     @ViewBuilder
     private var mediaBlock: some View {
         let media = t.media
-        if media.count >= 2, media.allSatisfy({ $0.type == .photo }) {
+        // An opened post shows its pictures in full, whatever the lists do.
+        let style = linkToPost ? (PhotoStyle(rawValue: photosRaw) ?? .large) : .large
+        if style == .hidden {
+            Button { openMedia(media, at: 0) } label: {
+                Label(hiddenMediaText(media), systemImage: media.contains { $0.type != .photo } ? "play.rectangle" : "photo")
+                    .font(.system(size: 13 * textScale, weight: .medium))
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 7)
+                    .glassPlatter(Capsule())
+                    .contentShape(Capsule())
+            }
+            .buttonStyle(.swipeSafe)
+        } else if style == .small, let m = media.first {
+            MediaThumb(media: m, extraCount: media.count - 1, maxHeight: PhotoStyle.smallHeight,
+                       localURL: SavedStore.shared.localPhoto(tweetID: t.id, index: 0))
+                .contentShape(Rectangle())
+                .simultaneousGesture(TapGesture().onEnded { openMedia(media, at: 0) })
+                .accessibilityElement()
+                .accessibilityAddTraits(.isButton)
+                .accessibilityLabel(m.altText ?? hiddenMediaText(media))
+        } else if media.count >= 2, media.allSatisfy({ $0.type == .photo }) {
             let shown = Array(media.prefix(4))
             let rows = stride(from: 0, to: shown.count, by: 2).map { Array(shown.indices[$0..<min($0 + 2, shown.count)]) }
             VStack(spacing: 3) {
@@ -389,6 +413,15 @@ struct FeedPostView: View {
                 .accessibilityLabel(m.altText ?? (m.type == .photo ? "Photo" : m.type == .gif ? "GIF" : "Video"))
                 // crown-lab: a stable handle for the media-viewer tests.
                 .accessibilityIdentifier("media.tile.\(t.id).0")
+        }
+    }
+
+    private func hiddenMediaText(_ media: [XMedia]) -> String {
+        guard media.count == 1 else { return "\(media.count) photos" }
+        switch media[0].type {
+        case .photo: return "Photo"
+        case .gif: return "GIF"
+        case .video: return "Video"
         }
     }
 

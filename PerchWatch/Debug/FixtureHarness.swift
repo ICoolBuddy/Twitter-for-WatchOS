@@ -90,6 +90,8 @@ struct PerchDebugOverlay: View {
             NavigationStack {
                 NotificationsView()
             }
+        case .faces:
+            FacesDebugScreen()
         }
     }
 
@@ -117,6 +119,37 @@ private struct MediaDebugScreen: View {
                 // Same as the root presentation in WatchRootView.
                 MediaViewer(media: media, startIndex: 0, inCover: true)
             }
+    }
+}
+
+/// The complications at about their real sizes, for a screenshot of their looks.
+private struct FacesDebugScreen: View {
+    private let post = ComplicationItem(id: "1", title: "Ada Example",
+                                        text: "The engine weaves algebraic patterns just as the loom weaves flowers and leaves.",
+                                        date: Date())
+    private var notes: ComplicationSnapshot {
+        var s = ComplicationSnapshot(unread: 4)
+        s.notes = [ComplicationItem(id: "1", title: "", text: "Grace liked your post", date: nil),
+                   ComplicationItem(id: "2", title: "", text: "Alan followed you", date: nil)]
+        return s
+    }
+    private var off: ComplicationSnapshot { var s = ComplicationSnapshot(); s.checksOff = true; return s }
+
+    var body: some View {
+        VStack(spacing: 8) {
+            FeedComplicationView(title: "For You", symbol: "sparkles", item: post, signedOut: false,
+                                 family: .accessoryRectangular).frame(height: 56)
+            FeedComplicationView(title: "Following", symbol: "person.2.fill", item: post, signedOut: false,
+                                 family: .accessoryRectangular).frame(height: 56)
+            NotificationsComplicationView(snapshot: notes, family: .accessoryRectangular).frame(height: 56)
+            HStack(spacing: 10) {
+                FeedComplicationView(title: "", symbol: "sparkles", item: post, signedOut: false, family: .accessoryCircular)
+                NotificationsComplicationView(snapshot: notes, family: .accessoryCircular)
+                NotificationsComplicationView(snapshot: off, family: .accessoryCircular)
+            }
+            .frame(height: 44)
+        }
+        .padding(.horizontal, 8)
     }
 }
 #endif

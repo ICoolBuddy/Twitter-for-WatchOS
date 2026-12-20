@@ -245,7 +245,12 @@ final class ImageLoader: @unchecked Sendable {
             let t = tweet.displayed
             // `Avatar` shows the `_bigger` variant at feed size (44 pt).
             add(t.author.avatarLargeURL ?? t.author.avatarURL, avatarPixels)
-            addMedia(t.media, cappedAt: nil)
+            // Only what the lists will really show (Settings > Display > Photos).
+            switch PerchSettings.photoStyle {
+            case .large: addMedia(t.media, cappedAt: nil)
+            case .small: addMedia(t.media, cappedAt: PhotoStyle.smallHeight)
+            case .hidden: break
+            }
             // A quoted post shows one capped thumbnail and no profile picture.
             if let quoted = t.quotedTweet?.value { addMedia(quoted.media, cappedAt: quotedMediaHeight) }
         }

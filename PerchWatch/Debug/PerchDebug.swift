@@ -12,6 +12,7 @@ enum PerchDebugScreen: String, CaseIterable, Sendable {
     case media
     case notifications
     case longpost
+    case faces
 }
 
 /// Entry points for the DEBUG-only screenshot harness.

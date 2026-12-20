@@ -23,7 +23,7 @@ extension View {
     /// A full-width button with words ("Retry", "Follow"): apply to the label.
     func glassWideButton(tint: Color? = nil) -> some View {
         font(.system(size: 15, weight: .semibold))
-            .foregroundStyle(.white)
+            .foregroundStyle(tint == AccentChoice.current.color ? AccentChoice.current.textColor : .white)
             .frame(maxWidth: .infinity, minHeight: 40)
             .padding(.horizontal, 10)
             .glassPlatter(Capsule(), tint: tint)
@@ -33,11 +33,11 @@ extension View {
     /// One choice in a row of choices (All / Mentions, Top / Latest / People).
     func glassChip(selected: Bool) -> some View {
         font(.system(size: 13, weight: .semibold))
-            .foregroundStyle(selected ? Color.white : Color.white.opacity(0.75))
+            .foregroundStyle(selected ? AccentChoice.current.textColor : Color.white.opacity(0.75))
             .lineLimit(1)
             .padding(.horizontal, 12)
             .padding(.vertical, 6)
-            .glassPlatter(Capsule(), tint: selected ? .accentColor : nil)
+            .glassPlatter(Capsule(), tint: selected ? AccentChoice.current.color : nil)
             // The capsule stays small; the finger gets more (HIG: 28 pt at least).
             .frame(minHeight: 36)
             .contentShape(Rectangle())

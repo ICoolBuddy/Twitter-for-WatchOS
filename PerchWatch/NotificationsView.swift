@@ -103,6 +103,7 @@ struct NotificationsView: View {
             if !items.isEmpty {
                 OfflineCache.save(CachedNotifications(items: Array(items.prefix(40)), savedAt: Date()), name: cacheName)
             }
+            if kind == .all { ComplicationPublisher.notificationsLoaded(items) }
             // New rows may be unread: the previous page being read says nothing about them.
             markedRead = false
             // Only the All timeline may mark anything seen: its cursor belongs to the
@@ -128,13 +129,14 @@ struct NotificationRow: View {
     var read = false
     var onOpenProfile: ((XUser) -> Void)? = nil
     var onMedia: ((MediaTarget) -> Void)? = nil
+    @AppStorage(PerchSettings.textScale) private var storedScale = 1.0
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(alignment: .center, spacing: 6) {
                 if notification.isUnread, !read {
                     Circle()
-                        .fill(Color.accentColor)
+                        .fill(AccentChoice.current.color)
                         .frame(width: 5, height: 5)
                         .accessibilityLabel("Unread")
                 }
@@ -204,7 +206,7 @@ struct NotificationRow: View {
 
     private var textLabel: some View {
         Text(notification.text)
-            .font(.system(size: 15))
+            .font(.system(size: 15 * storedScale))
             .lineLimit(3)
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -213,11 +215,11 @@ struct NotificationRow: View {
     private func tweetSnippet(_ t: XTweet) -> some View {
         VStack(alignment: .leading, spacing: 1) {
             Text("\(t.author.name) @\(t.author.screenName)")
-                .font(.system(size: 12, weight: .semibold))
+                .font(.system(size: 12 * storedScale, weight: .semibold))
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
             Text(t.text)
-                .font(.system(size: 13))
+                .font(.system(size: 13 * storedScale))
                 .foregroundStyle(.secondary)
                 .lineLimit(2)
         }

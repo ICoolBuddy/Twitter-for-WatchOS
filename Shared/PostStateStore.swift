@@ -338,17 +338,17 @@ final class PostStateStore: ObservableObject {
 enum Haptics {
     static func click() {
         #if os(watchOS)
-        WKInterfaceDevice.current().play(.click)
+        if PerchSettings.isOn(PerchSettings.haptics) { WKInterfaceDevice.current().play(.click) }
         #endif
     }
     static func success() {
         #if os(watchOS)
-        WKInterfaceDevice.current().play(.success)
+        if PerchSettings.isOn(PerchSettings.haptics) { WKInterfaceDevice.current().play(.success) }
         #endif
     }
     static func failure() {
         #if os(watchOS)
-        WKInterfaceDevice.current().play(.failure)
+        if PerchSettings.isOn(PerchSettings.haptics) { WKInterfaceDevice.current().play(.failure) }
         #endif
     }
 }

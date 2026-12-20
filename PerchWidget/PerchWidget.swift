@@ -9,9 +9,140 @@ import WidgetKit
 @main
 struct PerchWidgetBundle: WidgetBundle {
     var body: some Widget {
+        FeedComplication(kind: ComplicationKind.forYou, feed: "forYou", title: "For You", symbol: "sparkles")
+        FeedComplication(kind: ComplicationKind.following, feed: "following", title: "Following", symbol: "person.2.fill")
+        NotificationsComplication()
         PerchComplication()
     }
 }
+
+// MARK: For You / Following
+
+struct FeedEntry: TimelineEntry {
+    let date: Date
+    let item: ComplicationItem?
+    let signedOut: Bool
+}
+
+struct FeedProvider: TimelineProvider {
+    let feed: String
+
+    private var sample: ComplicationItem {
+        ComplicationItem(id: "", title: "Perch", text: "The newest posts, right on your watch face.", date: Date())
+    }
+
+    func placeholder(in context: Context) -> FeedEntry { FeedEntry(date: Date(), item: sample, signedOut: false) }
+
+    func getSnapshot(in context: Context, completion: @escaping (FeedEntry) -> Void) {
+        completion(context.isPreview ? placeholder(in: context) : entries()[0])
+    }
+
+    /// Takes turns between the newest three, a quarter of an hour each, and ends on the
+    /// newest. Costs nothing: the entries are known now, nobody is woken for them.
+    func getTimeline(in context: Context, completion: @escaping (Timeline<FeedEntry>) -> Void) {
+        completion(Timeline(entries: entries(), policy: .never))
+    }
+
+    private func entries() -> [FeedEntry] {
+        let snapshot = AppGroup.loadSnapshot() ?? .empty
+        let items = (feed == "forYou" ? snapshot.forYou : snapshot.following) ?? []
+        let now = Date()
+        guard !items.isEmpty, !snapshot.isSignedOut else {
+            return [FeedEntry(date: now, item: nil, signedOut: snapshot.isSignedOut)]
+        }
+        let turns = items.count == 1 ? 1 : items.count * 4 + 1
+        return (0..<turns).map {
+            FeedEntry(date: now.addingTimeInterval(Double($0) * 15 * 60), item: items[$0 % items.count], signedOut: false)
+        }
+    }
+}
+
+struct FeedComplication: Widget {
+    var kind = ComplicationKind.forYou
+    var feed = "forYou"
+    var title = "For You"
+    var symbol = "sparkles"
+
+    init() {}
+    init(kind: String, feed: String, title: String, symbol: String) {
+        self.kind = kind; self.feed = feed; self.title = title; self.symbol = symbol
+    }
+
+    var body: some WidgetConfiguration {
+        StaticConfiguration(kind: kind, provider: FeedProvider(feed: feed)) { entry in
+            FeedEntryView(entry: entry, feed: feed, title: title, symbol: symbol)
+        }
+        .configurationDisplayName(title)
+        .description("The newest posts from \(title). Tap one to open it.")
+        .supportedFamilies([.accessoryRectangular, .accessoryInline, .accessoryCircular, .accessoryCorner])
+    }
+}
+
+private struct FeedEntryView: View {
+    @Environment(\.widgetFamily) private var family
+    let entry: FeedEntry
+    let feed: String
+    let title: String
+    let symbol: String
+
+    var body: some View {
+        FeedComplicationView(title: title, symbol: symbol, item: entry.item, signedOut: entry.signedOut, family: family)
+            .containerBackground(for: .widget) { Color.clear }
+            .widgetURL(URL(string: "perch://feed/\(feed)" + postPath))
+    }
+
+    /// Only a complication that shows the post opens it; the icon opens the feed.
+    private var postPath: String {
+        guard family == .accessoryRectangular || family == .accessoryInline, let id = entry.item?.id, !id.isEmpty
+        else { return "" }
+        return "/" + id
+    }
+}
+
+// MARK: Notifications
+
+struct NotificationsComplication: Widget {
+    var body: some WidgetConfiguration {
+        StaticConfiguration(kind: ComplicationKind.notifications, provider: NotificationsProvider()) { entry in
+            NotificationsEntryView(entry: entry)
+        }
+        .configurationDisplayName("Notifications")
+        .description("How many are new, and the latest ones.")
+        .supportedFamilies([.accessoryCircular, .accessoryRectangular, .accessoryInline, .accessoryCorner])
+    }
+}
+
+struct NotificationsProvider: TimelineProvider {
+    func placeholder(in context: Context) -> ComplicationEntry {
+        var sample = ComplicationSnapshot(unread: 2)
+        sample.notes = [ComplicationItem(id: "1", title: "", text: "Ada liked your post", date: Date()),
+                        ComplicationItem(id: "2", title: "", text: "Grace followed you", date: Date())]
+        return ComplicationEntry(date: Date(), snapshot: sample)
+    }
+
+    func getSnapshot(in context: Context, completion: @escaping (ComplicationEntry) -> Void) {
+        if context.isPreview { completion(placeholder(in: context)); return }
+        completion(ComplicationEntry(date: Date(), snapshot: AppGroup.loadSnapshot() ?? .empty))
+    }
+
+    func getTimeline(in context: Context, completion: @escaping (Timeline<ComplicationEntry>) -> Void) {
+        completion(Timeline(entries: [ComplicationEntry(date: Date(), snapshot: AppGroup.loadSnapshot() ?? .empty)],
+                            policy: .never))
+    }
+}
+
+private struct NotificationsEntryView: View {
+    @Environment(\.widgetFamily) private var family
+    let entry: ComplicationEntry
+
+    var body: some View {
+        NotificationsComplicationView(snapshot: entry.snapshot, family: family)
+            .containerBackground(for: .widget) { Color.clear }
+            .widgetURL(URL(string: "perch://notifications"))
+    }
+}
+
+// MARK: Perch (the original: bird, unread count, newest post)
 
 struct ComplicationEntry: TimelineEntry {
     let date: Date
@@ -44,7 +175,7 @@ struct PerchComplicationProvider: TimelineProvider {
 }
 
 struct PerchComplication: Widget {
-    static let kind = "PerchComplication"
+    static let kind = ComplicationKind.overview
 
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: Self.kind, provider: PerchComplicationProvider()) { entry in

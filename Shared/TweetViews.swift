@@ -29,6 +29,11 @@ struct IdentifiedRoute<Value: Identifiable>: Hashable {
     func hash(into h: inout Hasher) { h.combine(value.id) }
 }
 
+/// The pages of the Watch's Settings.
+enum SettingsPage: String, Hashable {
+    case display, feed, notifications, battery, sound, account, debug
+}
+
 enum Route: Hashable {
     case post(IdentifiedRoute<XTweet>)
     case user(String)          // screen name
@@ -44,6 +49,7 @@ enum Route: Hashable {
     /// corner back, the swipe and the system chevron all pop the same stack.
     case savedPost(String)
     case settings
+    case settingsPage(SettingsPage)
     case debugLog
     case profileMe
 }
@@ -82,10 +88,10 @@ struct TweetHeader: View {
     /// A saved copy of the avatar (Saved posts): shown instead of asking the network.
     var localAvatar: URL? = nil
     #if os(watchOS)
-    @AppStorage(PerchSettings.textSize) private var textSizeRaw = PerchTextSize.medium.rawValue
+    @AppStorage(PerchSettings.textScale) private var storedScale = 1.0
 
     private var textScale: CGFloat {
-        (PerchTextSize(rawValue: textSizeRaw) ?? .medium).scale
+        CGFloat(storedScale)
     }
 
     private var watchNameFont: Font {
@@ -283,16 +289,28 @@ struct MediaThumb: View {
 struct QuotedTweetView: View {
     let tweet: XTweet
 
+    // The text size setting covers the quoted post too.
+    #if os(watchOS)
+    @AppStorage(PerchSettings.textScale) private var storedScale = 1.0
+    private var nameFont: Font { .system(size: 15 * storedScale, weight: .semibold) }
+    private var metaFont: Font { .system(size: 14 * storedScale) }
+    private var textFont: Font { .system(size: 15 * storedScale) }
+    #else
+    private var nameFont: Font { Metrics.metaFont.weight(.semibold) }
+    private var metaFont: Font { Metrics.metaFont }
+    private var textFont: Font { .footnote }
+    #endif
+
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
             HStack(spacing: 3) {
-                Text(tweet.author.name).font(Metrics.metaFont.weight(.semibold)).lineLimit(1)
-                Text("@" + tweet.author.screenName).font(Metrics.metaFont).foregroundStyle(.secondary).lineLimit(1)
+                Text(tweet.author.name).font(nameFont).lineLimit(1)
+                Text("@" + tweet.author.screenName).font(metaFont).foregroundStyle(.secondary).lineLimit(1)
             }
             if tweet.isTombstone {
-                Text(tweet.tombstoneText ?? "").font(.footnote).foregroundStyle(.secondary)
+                Text(tweet.tombstoneText ?? "").font(textFont).foregroundStyle(.secondary)
             } else {
-                Text(tweet.text).font(.footnote).lineLimit(4)
+                Text(tweet.text).font(textFont).lineLimit(4)
                 if let m = tweet.media.first { MediaThumb(media: m, maxHeight: ImageLoader.quotedMediaHeight) }
             }
         }
@@ -342,9 +360,10 @@ struct PostActionRow: View {
     // (badge, busy message). The store carries the client.
     @EnvironmentObject private var posts: PostStateStore
     /// The Text size setting covers the whole post, its actions included.
-    @AppStorage(PerchSettings.textSize) private var textSizeRaw = PerchTextSize.medium.rawValue
-    private var scale: CGFloat { (PerchTextSize(rawValue: textSizeRaw) ?? .medium).scale }
+    @AppStorage(PerchSettings.textScale) private var storedScale = 1.0
+    private var scale: CGFloat { CGFloat(storedScale) }
 
+    @AppStorage(PerchSettings.showCounts) private var showCounts = true
     @State private var sendingReply = false
     @State private var replyStatus: String?
     @State private var statusToken = 0
@@ -490,7 +509,7 @@ struct PostActionRow: View {
                 .font(.system(size: 17 * scale))
                 .fixedSize()
                 .frame(height: 19 * scale)
-            if let count, count > 0 {
+            if showCounts, let count, count > 0 {
                 // Shrinks when the row is full (four long counts, large text) instead of
                 // overlapping the next button.
                 Text(count.compact)

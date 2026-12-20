@@ -162,6 +162,7 @@ targets:
       - path: PerchWidget
       # Only these shared files are needed; keep the whole Shared folder out of the widget.
       - path: Shared/AppGroup.swift
+      - path: Shared/ComplicationViews.swift
     info:
       path: PerchWidget/Info.plist
       properties:

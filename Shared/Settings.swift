@@ -1,4 +1,5 @@
 import Foundation
+import SwiftUI
 import XKit
 
 /// UserDefaults keys shared by the iPhone and Watch apps.
@@ -7,43 +8,132 @@ enum PerchSettings {
     static let autoRefreshOnOpen = "autoRefreshOnOpen"
     /// Active home timeline (`HomeKind.rawValue`).
     static let homeKind = "homeKind"
-    /// Feed text size (`PerchTextSize.rawValue`).
-    static let textSize = "textSize"
+    /// The old four-step text size (builds up to 1.0.0): only read to carry it over.
+    private static let oldTextSize = "textSize"
+    /// Size of all post text, 1 = the normal 19 pt body.
+    static let textScale = "textScale"
+    static let boldText = "boldText"
     /// Videos keep playing in the background through Bluetooth audio (default ON).
     static let backgroundVideo = "backgroundVideo"
+    /// `AccentChoice.rawValue`.
+    static let accent = "accentChoice"
+    /// `PhotoStyle.rawValue`: pictures in lists (an opened post always shows them).
+    static let photos = "photoStyle"
+    static let showActions = "showPostButtons"
+    static let showCounts = "showPostCounts"
+    static let feedPopup = "feedNamePopup"
+    /// `StartFeed.rawValue`.
+    static let startFeed = "startFeed"
+    static let haptics = "haptics"
+    /// Load the pictures of the next posts before they scroll in (default ON).
+    static let preload = "preloadPhotos"
+    /// Ask X for the unread count at all, on screen or not. OFF = not one request.
+    static let checkNotifications = "checkNotifications"
+    /// Fetch the feed in the background (complications, instant open).
+    static let backgroundFeed = "backgroundFeed"
+    /// Minutes between background runs (watchOS decides the exact time).
+    static let backgroundMinutes = "backgroundMinutes"
+
+    static let textScaleRange = 0.8...1.6
 
     /// Call before any view reads `@AppStorage` values.
     static func registerDefaults() {
-        UserDefaults.standard.register(defaults: [
+        let defaults = UserDefaults.standard
+        defaults.register(defaults: [
             autoRefreshOnOpen: true,
             homeKind: HomeKind.forYou.rawValue,
-            textSize: PerchTextSize.medium.rawValue,
+            textScale: 1.0,
+            boldText: false,
             backgroundVideo: true,
+            accent: AccentChoice.blue.rawValue,
+            photos: PhotoStyle.large.rawValue,
+            showActions: true,
+            showCounts: true,
+            feedPopup: true,
+            startFeed: StartFeed.forYou.rawValue,
+            haptics: true,
+            preload: true,
+            checkNotifications: true,
+            backgroundFeed: true,
+            backgroundMinutes: 30,
         ])
-    }
-}
-
-/// Feed text sizes on the Watch (multipliers of the 19 pt base body text).
-enum PerchTextSize: String, CaseIterable, Identifiable {
-    case small, medium, large, extraLarge
-
-    var id: String { rawValue }
-
-    var label: String {
-        switch self {
-        case .small: return "Small"
-        case .medium: return "Medium"
-        case .large: return "Large"
-        case .extraLarge: return "Extra large"
+        // Keep the size the reader had chosen with the old four steps.
+        if let old = defaults.string(forKey: oldTextSize) {
+            let scale = ["small": 0.9, "medium": 1.0, "large": 1.15, "extraLarge": 1.3][old] ?? 1.0
+            if defaults.persistentDomain(forName: Bundle.main.bundleIdentifier ?? "")?[textScale] == nil {
+                defaults.set(scale, forKey: textScale)
+            }
+            defaults.removeObject(forKey: oldTextSize)
         }
     }
 
-    var scale: CGFloat {
+    static func isOn(_ key: String) -> Bool { UserDefaults.standard.bool(forKey: key) }
+    static var photoStyle: PhotoStyle {
+        PhotoStyle(rawValue: UserDefaults.standard.string(forKey: photos) ?? "") ?? .large
+    }
+}
+
+/// The app's colour: titles, the chosen button, unread marks.
+enum AccentChoice: String, CaseIterable, Identifiable {
+    case blue, purple, pink, red, orange, yellow, green, mint, white
+
+    var id: String { rawValue }
+    var label: String { rawValue.capitalized }
+
+    var color: Color {
         switch self {
-        case .small: return 0.88
-        case .medium: return 1
-        case .large: return 1.15
-        case .extraLarge: return 1.3
+        case .blue: return Color(red: 0.114, green: 0.608, blue: 0.941)      // X's own blue
+        case .purple: return .purple
+        case .pink: return .pink
+        case .red: return .red
+        case .orange: return .orange
+        case .yellow: return .yellow
+        case .green: return .green
+        case .mint: return .mint
+        case .white: return Color(white: 0.85)
+        }
+    }
+
+    /// Words on a button filled with this colour.
+    var textColor: Color {
+        switch self {
+        case .yellow, .mint, .white: return .black
+        default: return .white
+        }
+    }
+
+    static var current: AccentChoice {
+        AccentChoice(rawValue: UserDefaults.standard.string(forKey: PerchSettings.accent) ?? "") ?? .blue
+    }
+}
+
+/// How big pictures are in the feeds.
+enum PhotoStyle: String, CaseIterable, Identifiable {
+    case large, small, hidden
+
+    var id: String { rawValue }
+    var label: String {
+        switch self {
+        case .large: return "Full width"
+        case .small: return "Small"
+        case .hidden: return "Hidden"
+        }
+    }
+
+    /// Height cap of a small picture.
+    static let smallHeight: CGFloat = 100
+}
+
+/// The feed a fresh start opens on.
+enum StartFeed: String, CaseIterable, Identifiable {
+    case forYou, following, last
+
+    var id: String { rawValue }
+    var label: String {
+        switch self {
+        case .forYou: return "For You"
+        case .following: return "Following"
+        case .last: return "Last one used"
         }
     }
 }

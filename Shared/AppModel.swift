@@ -397,7 +397,9 @@ final class AppModel: ObservableObject {
 
     /// Throttled to one request per 15 minutes unless `force`.
     func refreshBadge(force: Bool = false) async {
-        guard canBrowse else { return }
+        // Settings > Notifications > "Check for new ones": off means not one request, from
+        // the menu, the wrist-raise and the background alike (they all come through here).
+        guard canBrowse, PerchSettings.isOn(PerchSettings.checkNotifications) else { return }
         guard force || Date().timeIntervalSince(lastBadgeFetch) > Self.pollInterval else { return }
         let stamp = badgeStamp
         let account = activeAccountId
@@ -412,6 +414,13 @@ final class AppModel: ObservableObject {
             // Retry in a minute, not in fifteen (a single failure used to freeze it).
             lastBadgeFetch = Date().addingTimeInterval(-Self.pollInterval + 60)
         }
+    }
+
+    /// The setting was switched off: no stale number stays behind.
+    func forgetBadge() {
+        badgeStamp += 1
+        lastBadgeFetch = .distantPast
+        if badge.notifications != 0 { badge.notifications = 0 }
     }
 
     func clearNotificationBadge(topCursor: String?) async {

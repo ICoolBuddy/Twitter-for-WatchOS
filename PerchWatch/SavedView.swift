@@ -94,13 +94,13 @@ private struct SavedRow: View {
     let downloading: Bool
     var size: String? = nil
 
-    @AppStorage(PerchSettings.textSize) private var textSizeRaw = PerchTextSize.medium.rawValue
+    @AppStorage(PerchSettings.textScale) private var storedScale = 1.0
 
     private var tweet: XTweet { post.tweet.displayed }
 
     /// Same scale as the feed, so a saved post reads like the post it was saved from.
     private var textScale: CGFloat {
-        (PerchTextSize(rawValue: textSizeRaw) ?? .medium).scale
+        CGFloat(storedScale)
     }
 
     var body: some View {
@@ -148,11 +148,11 @@ struct SavedDetailView: View {
 
     @ObservedObject private var store = SavedStore.shared
     @Environment(\.popScreen) private var popScreen
-    @AppStorage(PerchSettings.textSize) private var textSizeRaw = PerchTextSize.medium.rawValue
+    @AppStorage(PerchSettings.textScale) private var storedScale = 1.0
     /// Opened on the saved files, in the viewer the timeline uses.
     @State private var viewer: MediaTarget?
 
-    private var textScale: CGFloat { (PerchTextSize(rawValue: textSizeRaw) ?? .medium).scale }
+    private var textScale: CGFloat { CGFloat(storedScale) }
 
     var body: some View {
         ScrollView {

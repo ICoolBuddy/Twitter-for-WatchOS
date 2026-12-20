@@ -11,13 +11,20 @@ import XKit
 /// does anything else.
 enum BackgroundRefresh {
     /// Preferred interval between background runs (watchOS decides the exact time).
-    static let interval: TimeInterval = 30 * 60
+    static var interval: TimeInterval {
+        TimeInterval(max(15, UserDefaults.standard.integer(forKey: PerchSettings.backgroundMinutes)) * 60)
+    }
+    /// Nothing to do in the background: then Perch does not ask to be woken at all.
+    static var isNeeded: Bool {
+        PerchSettings.isOn(PerchSettings.backgroundFeed) || PerchSettings.isOn(PerchSettings.checkNotifications)
+    }
     /// Hard budget for the network work in one run; the system reclaims us after that.
     static let timeBudget: TimeInterval = 15
 
-    /// Ask watchOS to wake us again in ~30 minutes.
+    /// Ask watchOS to wake us again after `interval`.
     @MainActor
     static func schedule() {
+        guard isNeeded else { return }
         WKApplication.shared().scheduleBackgroundRefresh(
             withPreferredDate: Date().addingTimeInterval(interval),
             userInfo: nil
@@ -40,44 +47,67 @@ enum BackgroundRefresh {
         // A background launch may run before AppModel's first `reloadState()`
         // Task has finished, so make sure the session/account state is loaded.
         await app.reloadState()
-        guard app.canBrowse, !ProcessInfo.processInfo.isLowPowerModeEnabled else { return }
+        // `isNeeded` again: a wake-up asked for before the settings were switched off.
+        guard isNeeded, app.canBrowse, !ProcessInfo.processInfo.isLowPowerModeEnabled else { return }
         await withTimeBudget { await refresh() }
     }
 
     @MainActor
     private static func refresh() async {
         let app = AppModel.shared
-        let kind = HomeKind(rawValue: UserDefaults.standard.string(forKey: PerchSettings.homeKind) ?? "")
-            ?? .following
-        let scope = TimelineCacheScope.home(account: app.activeAccountId ?? "none", kind: kind)
-
-        var newest: XTweet?
+        let faces = await ComplicationPublisher.installedKinds()
         var warm: [XTweet] = []
-        if let page = try? await app.client.homeTimeline(kind, cursor: nil) {
-            guard !Task.isCancelled else { return }
-            // Merge above the cache: replacing it with one page used to drop every
-            // page the reader had below.
-            let cached = await TimelineDiskCache.loadAsync(scope)
-            guard !Task.isCancelled else { return }
-            var seen = Set<String>()
-            let merged = (page.items.filter { !$0.isFiller } + cached)
-                .filter { seen.insert($0.id).inserted }
-            TimelineDiskCache.save(Array(merged.prefix(80)), scope: scope)
-            let tweets = page.items.flatMap(\.tweets)
-            newest = tweets.first { !$0.isTombstone }
-            warm = Array(page.items.displayTweets.prefix(8))
-        }
-        // Offline, `newest` stays nil and the publisher uses the last cached post.
-        guard !Task.isCancelled else { return }
 
-        await app.refreshBadge(force: true)
-        guard !Task.isCancelled else { return }
-        await UnreadAlerts.update(unread: app.badge.notifications)
-        await ComplicationPublisher.publish(newest: newest)
-        guard !Task.isCancelled, !warm.isEmpty else { return }
+        if PerchSettings.isOn(PerchSettings.backgroundFeed) {
+            let open = HomeKind(rawValue: UserDefaults.standard.string(forKey: PerchSettings.homeKind) ?? "")
+                ?? .forYou
+            // The feed the app was left on, plus the other one only when it is on a face.
+            var kinds = [open]
+            let other: HomeKind = open == .forYou ? .following : .forYou
+            if faces.contains(other == .forYou ? ComplicationKind.forYou : ComplicationKind.following) { kinds.append(other) }
+            for kind in kinds {
+                guard let tweets = await fetchFeed(kind), !Task.isCancelled else { continue }
+                if kind == open { warm = tweets }
+            }
+            guard !Task.isCancelled else { return }
+        }
+
+        if PerchSettings.isOn(PerchSettings.checkNotifications) {
+            let before = app.badge.notifications
+            await app.refreshBadge(force: true)
+            guard !Task.isCancelled else { return }
+            await UnreadAlerts.update(unread: app.badge.notifications)
+            // The list itself only when a face shows it and the count says it changed. This
+            // marks nothing as seen on X.
+            if faces.contains(ComplicationKind.notifications),
+               app.badge.notifications != before || !ComplicationPublisher.hasNotes,
+               let page = try? await app.client.notifications(.all, cursor: nil) {
+                ComplicationPublisher.notificationsLoaded(page.notifications, publish: false)
+            }
+            guard !Task.isCancelled else { return }
+        }
+        // Offline, this still follows the last cached posts.
+        await ComplicationPublisher.publish()
+        guard !Task.isCancelled, !warm.isEmpty, PerchSettings.isOn(PerchSettings.preload) else { return }
         // Last, with whatever is left of the budget: the images the feed opens on.
-        let images = ImageLoader.shared.prefetchFeed(warm)
+        let images = ImageLoader.shared.prefetchFeed(Array(warm.prefix(8)))
         await withTaskCancellationHandler { await images.value } onCancel: { images.cancel() }
+    }
+
+    /// One feed's first page into its offline cache; its posts, or nil when that failed.
+    @MainActor
+    private static func fetchFeed(_ kind: HomeKind) async -> [XTweet]? {
+        let app = AppModel.shared
+        let scope = app.homeCacheScope(kind)
+        guard let page = try? await app.client.homeTimeline(kind, cursor: nil), !Task.isCancelled else { return nil }
+        // Merge above the cache: replacing it with one page used to drop every
+        // page the reader had below.
+        let cached = await TimelineDiskCache.loadAsync(scope)
+        guard !Task.isCancelled else { return nil }
+        var seen = Set<String>()
+        let merged = (page.items.filter { !$0.isFiller } + cached).filter { seen.insert($0.id).inserted }
+        TimelineDiskCache.save(Array(merged.prefix(80)), scope: scope)
+        return page.items.displayTweets
     }
 
     /// Runs `operation`, but returns after `timeBudget` seconds even when it ignores its
@@ -138,46 +168,92 @@ enum ComplicationPublisher {
             .sink { _ in Task { await publish() } }
     }
 
-    /// The feed on screen got newer posts: the face follows (reloads asked for by an app in
+    /// A feed on screen got newer posts: the face follows (reloads asked for by an app in
     /// the foreground do not count against the widget's budget).
-    static func feedRefreshed(_ kind: HomeKind, items: [TimelineItem]) {
-        guard kind == storedKind, let newest = items.flatMap(\.tweets).first(where: { !$0.isTombstone })
-        else { return }
-        Task { await publish(newest: newest) }
+    static func feedRefreshed() { Task { await publish() } }
+
+    /// The notifications list was fetched: its newest rows go on the face.
+    static func notificationsLoaded(_ items: [XNotification], publish now: Bool = true) {
+        notes = items.prefix(3).map {
+            ComplicationItem(id: $0.id, title: $0.users.first?.name ?? "Perch",
+                             text: snippet($0.text), date: $0.date)
+        }
+        notesAccount = AppModel.shared.activeAccountId
+        if now { Task { await publish() } }
+    }
+
+    private static var notes: [ComplicationItem]?
+    private static var notesAccount: String?
+    static var hasNotes: Bool { currentNotes() != nil }
+
+    /// In memory, or (after a relaunch) the ones the face already shows; never another
+    /// account's.
+    private static func currentNotes() -> [ComplicationItem]? {
+        let account = AppModel.shared.activeAccountId
+        if let notes, notesAccount == account { return notes }
+        let old = AppGroup.loadSnapshot()
+        return old?.account == account ? old?.notes : nil
+    }
+
+    /// Which Perch complications are on a watch face (or in the Smart Stack) right now.
+    static func installedKinds() async -> Set<String> {
+        await withCheckedContinuation { continuation in
+            WidgetCenter.shared.getCurrentConfigurations { result in
+                continuation.resume(returning: Set(((try? result.get()) ?? []).map(\.kind)))
+            }
+        }
     }
 
     private static var storedKind: HomeKind {
-        HomeKind(rawValue: UserDefaults.standard.string(forKey: PerchSettings.homeKind) ?? "") ?? .following
+        HomeKind(rawValue: UserDefaults.standard.string(forKey: PerchSettings.homeKind) ?? "") ?? .forYou
     }
 
     /// Only the newest request may write: reading the cache is asynchronous.
     private static var token = 0
 
-    /// `newest`: the post a background refresh just fetched (else the newest cached one).
-    static func publish(newest: XTweet? = nil) async {
+    /// Builds the face's content from what is cached. No network here.
+    static func publish() async {
         token += 1
         let mine = token
         let app = AppModel.shared
-        var candidate = newest
-        if candidate == nil, app.isLoggedIn {
-            // Off the main thread: this ran a file read and a JSON decode of the whole
-            // cached feed on every badge change.
-            candidate = await TimelineDiskCache.loadAsync(app.homeCacheScope(storedKind))
-                .flatMap(\.tweets).first { !$0.isTombstone }
-        }
-        guard mine == token else { return }
         var snapshot = ComplicationSnapshot.signedOut
         if app.isLoggedIn {
-            let post = candidate?.displayed
-            snapshot = ComplicationSnapshot(unread: app.badge.notifications, author: post?.author.name,
-                                            text: post.map { snippet($0.text) }, updated: Date())
+            // Off the main thread: a file read and a JSON decode per feed.
+            let forYou = await posts(app.homeCacheScope(.forYou))
+            let following = await posts(app.homeCacheScope(.following))
+            guard mine == token else { return }
+            let newest = (storedKind == .forYou ? forYou : following).first
+            snapshot = ComplicationSnapshot(unread: app.badge.notifications, author: newest?.title,
+                                            text: newest?.text, updated: Date())
+            snapshot.forYou = forYou
+            snapshot.following = following
+            snapshot.notes = currentNotes()
+            snapshot.checksOff = !PerchSettings.isOn(PerchSettings.checkNotifications)
+            snapshot.account = app.activeAccountId
         }
-        // Each reload spends the widget's budget: only when the content changed.
-        if let last = lastPublished, last.unread == snapshot.unread, last.author == snapshot.author,
-           last.text == snapshot.text, last.isSignedOut == snapshot.isSignedOut { return }
+        // Each reload spends the widgets' budget: only the ones whose content changed.
+        let old = lastPublished
         lastPublished = snapshot
         AppGroup.saveSnapshot(snapshot)
-        WidgetCenter.shared.reloadAllTimelines()
+        let everything = old == nil || old?.isSignedOut != snapshot.isSignedOut
+        func reload(_ kind: String, _ changed: Bool) {
+            if everything || changed { WidgetCenter.shared.reloadTimelines(ofKind: kind) }
+        }
+        reload(ComplicationKind.overview, old?.unread != snapshot.unread || old?.author != snapshot.author || old?.text != snapshot.text)
+        reload(ComplicationKind.forYou, old?.forYou != snapshot.forYou)
+        reload(ComplicationKind.following, old?.following != snapshot.following)
+        reload(ComplicationKind.notifications, old?.unread != snapshot.unread || old?.notes != snapshot.notes
+               || old?.checksOff != snapshot.checksOff)
+    }
+
+    private static func posts(_ scope: TimelineCacheScope) async -> [ComplicationItem] {
+        let tweets = await TimelineDiskCache.loadAsync(scope).flatMap(\.tweets).map(\.displayed)
+        return tweets.filter { !$0.isTombstone }.prefix(3).map { t in
+            let words = snippet(t.text)
+            return ComplicationItem(id: t.id, title: t.author.name,
+                                    text: words.isEmpty ? (t.media.isEmpty ? "" : "Photo or video") : words,
+                                    date: t.createdAt)
+        }
     }
 
     /// One-line version of a post that fits the rectangular complication.
