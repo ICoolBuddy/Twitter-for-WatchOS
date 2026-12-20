@@ -43,3 +43,24 @@ extension View {
             .contentShape(Rectangle())
     }
 }
+
+/// A screen's title in the colour chosen in Settings. watchOS draws a plain
+/// `navigationTitle` in the app's fixed accent colour and ignores every tint.
+struct ScreenTitle: ViewModifier {
+    let title: String
+    #if os(watchOS)
+    @AppStorage(PerchSettings.accent) private var accentRaw = AccentChoice.blue.rawValue
+
+    func body(content: Content) -> some View {
+        content.navigationTitle {
+            Text(title).foregroundStyle((AccentChoice(rawValue: accentRaw) ?? .blue).color)
+        }
+    }
+    #else
+    func body(content: Content) -> some View { content.navigationTitle(title) }
+    #endif
+}
+
+extension View {
+    func screenTitle(_ title: String) -> some View { modifier(ScreenTitle(title: title)) }
+}

@@ -59,6 +59,22 @@ enum PerchTrace {
     static var rFrames = 0      // frames while a refresh was running
     static var firedFrames = 0  // frames ignored because a pull was already fired
     static var zeroed = 0       // times the idle decay cleared the crown travel
+    /// The last scroll phases, one letter each: t(racking) i(nteracting) d(ecelerating)
+    /// a(nimating) n(one). Says whether a pull was a finger or the crown.
+    static var phases = ""
+
+    static func phase(_ phase: ScrollPhase) {
+        let letter: String
+        switch phase {
+        case .tracking: letter = "t"
+        case .interacting: letter = "i"
+        case .decelerating: letter = "d"
+        case .animating: letter = "a"
+        case .idle: letter = "n"
+        @unknown default: letter = "?"
+        }
+        phases = String((phases + letter).suffix(24))
+    }
 }
 
 enum PerchDebug {

@@ -15,6 +15,8 @@ struct AccountsScreen: View {
     @State private var card: CGRect?
     @Environment(\.dynamicTypeSize) private var typeSize
     private let birdSize: CGFloat = 132
+    /// How far the cards are from the screen's edge; the header lines up with them.
+    private var cardInset: CGFloat { max(0, card?.minX ?? 16) }
 
     private enum Sheet: String, Identifiable {
         case login, paste
@@ -34,6 +36,7 @@ struct AccountsScreen: View {
                 }
                 // The bird's feet touch the list: no gap between the two.
                 .listSectionSpacing(0)
+                .modifier(FullWidthSection())
 
                 Section {
                     ForEach(app.accounts) { account in
@@ -132,6 +135,7 @@ struct AccountsScreen: View {
             Color.clear.frame(height: birdSize * PerchedBird.heightRatio)
         }
         .padding(.top, 4)
+        .padding(.horizontal, FullWidthSection.isAvailable ? cardInset : 0)
     }
 
     private struct Status {
@@ -296,5 +300,23 @@ private struct HelpPage: View {
         }
         .navigationTitle("Something not working?")
         .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+/// A list row cuts off what is drawn outside it, such as the shadow of a glass button.
+/// The header's row reaches the screen's edges and keeps the distance itself. Older
+/// systems have neither glass nor this setting.
+private struct FullWidthSection: ViewModifier {
+    static var isAvailable: Bool {
+        if #available(iOS 26.0, *) { return true }
+        return false
+    }
+
+    func body(content: Content) -> some View {
+        if #available(iOS 26.0, *) {
+            content.listSectionMargins(.horizontal, 0)
+        } else {
+            content
+        }
     }
 }

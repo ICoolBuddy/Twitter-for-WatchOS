@@ -82,7 +82,7 @@ struct PostDetailView: View {
         }
         .background(Color.black)
         .reportsLoading(list.isRefreshing || list.phase == .loading)
-        .navigationTitle("Post")
+        .screenTitle("Post")
         // crown-lab measurement hook (DEBUG only): `probe.post`.
         .crownProbe("post")
         .toolbar {

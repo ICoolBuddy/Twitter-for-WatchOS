@@ -25,7 +25,7 @@ struct WatchSettingsView: View {
                 row(.debug, "Debug", "wrench.and.screwdriver.fill", .orange)
             }
         }
-        .navigationTitle("Settings")
+        .screenTitle("Settings")
         // crown-lab measurement hook (DEBUG only): `probe.settings`.
         .crownProbe("settings")
         .swipeBack()
@@ -125,7 +125,7 @@ private struct DisplaySettings: View {
             } header: {
                 Text("Colour")
             } footer: {
-                Text("For switches, badges and chosen buttons.")
+                Text("For titles, switches, badges and chosen buttons.")
             }
 
             Section {
@@ -141,7 +141,7 @@ private struct DisplaySettings: View {
                 Text("An opened post always shows its photos and buttons.")
             }
         }
-        .navigationTitle("Display")
+        .screenTitle("Display")
     }
 
     /// What a post will look like, changing with the slider.
@@ -176,7 +176,7 @@ private struct FeedSettings: View {
                 Text("When off, you see the last posts until you refresh.")
             }
         }
-        .navigationTitle("Feed")
+        .screenTitle("Feed")
     }
 }
 
@@ -210,7 +210,7 @@ private struct NotificationSettings: View {
                 }
             }
         }
-        .navigationTitle("Notifications")
+        .screenTitle("Notifications")
         .onChange(of: checks) { _, on in
             if on {
                 BackgroundRefresh.scheduleSoon()
@@ -262,7 +262,7 @@ private struct BatterySettings: View {
                 Text("Photos are ready before you scroll to them. Off uses less data.")
             }
         }
-        .navigationTitle("Battery & data")
+        .screenTitle("Battery & data")
         .onChange(of: backgroundFeed) { _, _ in BackgroundRefresh.scheduleSoon() }
         .onChange(of: minutes) { _, _ in BackgroundRefresh.scheduleSoon() }
     }
@@ -287,7 +287,7 @@ private struct SoundSettings: View {
                 Text("Sound goes on with your wrist down, through Bluetooth headphones.")
             }
         }
-        .navigationTitle("Sound & touch")
+        .screenTitle("Sound & touch")
     }
 }
 
@@ -323,7 +323,7 @@ private struct AccountSettings: View {
                 }
             }
         }
-        .navigationTitle("Account")
+        .screenTitle("Account")
         .confirmationDialog("Log out of Perch on Watch and iPhone?", isPresented: $confirmLogout) {
             Button("Log out", role: .destructive) { Task { await app.logout() } }
         }
@@ -369,7 +369,7 @@ private struct DebugSettings: View {
                 detail("Connection", LinkBudget.bytesPerSecond.map(TransferMonitor.formatRate) ?? "not measured yet")
             }
         }
-        .navigationTitle("Debug")
+        .screenTitle("Debug")
     }
 
     private var version: String {

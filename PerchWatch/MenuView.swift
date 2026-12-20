@@ -345,7 +345,7 @@ struct AccountPicker: View {
                     .font(.caption2)
                     .foregroundStyle(.secondary)
             }
-            .navigationTitle("Accounts")
+            .screenTitle("Accounts")
             // Swiping right closes the picker, like the other screens (same as Close).
             .swipeBack()
             .onDisappear { if switching == nil, !didFinish { onClosed?() } }

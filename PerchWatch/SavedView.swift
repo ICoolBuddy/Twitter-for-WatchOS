@@ -75,7 +75,7 @@ struct SavedView: View {
             .padding(.horizontal, Metrics.horizontalPadding)
         }
         .background(Color.black)
-        .navigationTitle("Saved")
+        .screenTitle("Saved")
         // Also when a download lands: the count does not change then, and the line said
         // "0 KB" for a video that had just been saved.
         .task(id: "\(store.items.count)-\(store.saving.count)-\(largestFirst)") {
@@ -169,7 +169,7 @@ struct SavedDetailView: View {
             }
         }
         .background(Color.black)
-        .navigationTitle("Saved post")
+        .screenTitle("Saved post")
         .crownProbe("savedpost")
         .swipeBack()
         .fullScreenCover(item: $viewer) { target in

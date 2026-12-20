@@ -602,6 +602,27 @@ final class CrownRoutingTests: XCTestCase {
     /// SR2: finger pull down from the top past the threshold, then let go -> refresh.
     func test31_SR2_fingerPullRelease() { refreshAtTop("SR2", finger: true) }
 
+    /// SR3: one long crown spin from down the feed into the top must not refresh.
+    func test32_SR3_spinToTopDoesNotRefresh() {
+        scenario("SR3", probe: "feed.forYou") {
+            self.rotate(times: 4)
+            guard let down = self.read("feed.forYou"), down.y > 150 else {
+                return .blocked("could not scroll down first")
+            }
+            self.rotate(clockwise: false, times: 1, delta: 5)
+            let deadline = Date().addingTimeInterval(4)
+            while Date() < deadline {
+                if ["Refreshing", "Updated", "Couldn't update"].contains(where: { self.app.staticTexts[$0].exists }) {
+                    return .blocked("BUG refreshed after spinning up to the top")
+                }
+            }
+            guard let top = self.read("feed.forYou"), top.y < 0 else {
+                return .blocked("the spin did not reach the top")
+            }
+            return .ready("no refresh, y \(Int(down.y)) -> \(Int(top.y)) [\(top.raw.prefix(300))]")
+        }
+    }
+
     private func refreshAtTop(_ id: String, finger: Bool) {
         scenario(id, probe: "feed.forYou") {
             guard self.onScreen("feed.forYou") else {
@@ -638,7 +659,7 @@ final class CrownRoutingTests: XCTestCase {
                 // crown never rubber-bands at the top, so no threshold can fire.
                 if let r = self.read("feed.forYou") {
                     crownNote = String(format: " (crown os=%.1f mx=%.1f mn=%.1f fresh=%.1f dip=%.0f) [%@]",
-                                       r.os, r.mx, r.mn, r.fr, r.dip, String(r.raw.prefix(220)))
+                                       r.os, r.mx, r.mn, r.fr, r.dip, String(r.raw.prefix(400)))
                 }
             }
             let deadline = Date().addingTimeInterval(4)
@@ -647,7 +668,8 @@ final class CrownRoutingTests: XCTestCase {
                 if !seen { Thread.sleep(forTimeInterval: 0.2) }
             }
             guard seen else { return .blocked("BUG no refresh after \(finger ? "the pull + release" : "the crown at the top")\(crownNote)") }
-            return .ready("refresh ran after \(finger ? "pull + release" : "crown at the top")\(crownNote)")
+            let trace = self.read("feed.forYou").map { String($0.raw.prefix(300)) } ?? "-"
+            return .ready("refresh ran after \(finger ? "pull + release" : "crown at the top")\(crownNote) {\(trace)}")
         }
     }
 

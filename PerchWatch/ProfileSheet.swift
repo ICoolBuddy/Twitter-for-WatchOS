@@ -35,7 +35,7 @@ struct ProfileSheet: View {
         ZStack {
             NavigationStack(path: $path) {
                 ProfileContent(target: target)
-                    .navigationTitle("Profile")
+                    .screenTitle("Profile")
                     // Swiping right on the profile itself closes the sheet. This sits
                     // on the stack's root view, not on the whole stack: there it also
                     // fired on a post pushed inside the sheet, so one swipe popped the
@@ -113,7 +113,7 @@ struct ProfileScreen: View {
 
     var body: some View {
         ProfileContent(target: target)
-            .navigationTitle("Profile")
+            .screenTitle("Profile")
             .swipeBack()
     }
 }

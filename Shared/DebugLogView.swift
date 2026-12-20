@@ -26,7 +26,7 @@ struct DebugLogView: View {
                 }
             }
         }
-        .navigationTitle("Requests")
+        .screenTitle("Requests")
         .task { entries = await RequestLog.shared.all() }
         .refreshable { entries = await RequestLog.shared.all() }
         .toolbar {

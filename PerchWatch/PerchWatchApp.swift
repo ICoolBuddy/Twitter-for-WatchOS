@@ -728,7 +728,7 @@ struct OnboardingView: View {
             }
             .padding(.horizontal, 4)
         }
-        .navigationTitle("Welcome")
+        .screenTitle("Welcome")
     }
 }
 

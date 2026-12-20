@@ -121,7 +121,7 @@ struct DiagnosticsScreen: View {
 
     private var overrideSection: some View {
         Section {
-            TextField("https://example.com/endpoints.json", text: $overrideURL)
+            TextField("Web address", text: $overrideURL)
                 .keyboardType(.URL)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()

@@ -47,7 +47,7 @@ struct SearchView: View {
         .pagedListChrome(list,
                          onRefresh: query.isEmpty ? nil : { await list.refresh() },
                          profile: $profileTarget, media: $mediaTarget)
-        .navigationTitle("Search")
+        .screenTitle("Search")
         // crown-lab measurement hook (DEBUG only): `probe.search`.
         .crownProbe("search")
         .swipeBack()

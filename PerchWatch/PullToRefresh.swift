@@ -29,16 +29,20 @@ struct PullToRefresh: ViewModifier {
 
     /// A full finger pull (points of overscroll).
     static let threshold: CGFloat = 44
-    /// Crown rubber-band travel that counts as a full pull. A detent at the top is
-    /// a few points, so this is a handful of turns, not thirty.
-    static let crownThreshold: CGFloat = 20
+    /// Crown rubber-band travel that counts as a full pull, added up over turns that
+    /// began at the top. Half a turn stretches the list about 27 points (measured in
+    /// the simulator), so this is one firm turn or two light ones.
+    static let crownThreshold: CGFloat = 36
+    /// A crown turn counts only once the list has been at the top this long: spinning
+    /// up the feed and running into the top is not a pull.
+    static let arrivalPause: TimeInterval = 0.4
     /// The crown's rubber band unwinds by itself; if it stops short of the
     /// threshold, forget the partial pull instead of leaving the arrow up.
     static let crownIdle: UInt64 = 900_000_000
     /// After this much quiet the crown travel itself is dropped (not just the arrow):
-    /// a few leftover points must not turn a later nudge into a refresh. Generous on
-    /// purpose — a crown turn can be seconds apart (the simulator measured ~4 s).
-    static let crownDecay: UInt64 = 30_000_000_000
+    /// a few leftover points must not turn a later nudge into a refresh. Longer than the
+    /// gap between two turns (the UI tests need ~6 s for one).
+    static let crownDecay: UInt64 = 8_000_000_000
 
     @State private var tracker = OverscrollTracker()
     @State private var pull = PullState()
@@ -69,6 +73,17 @@ struct PullToRefresh: ViewModifier {
                 update(g.width)
             }
             .onScrollPhaseChange { _, phase in
+                #if DEBUG
+                PerchTrace.phase(phase)
+                #endif
+                // A finger rests on the glass (`.tracking`) before it scrolls; the crown
+                // goes straight to `.interacting`.
+                if phase == .tracking { tracker.touch = true }
+                if phase == .interacting, !tracker.interacting {
+                    tracker.crownTurn = !tracker.touch && tracker.last >= -4
+                        && Date().timeIntervalSince(tracker.arrived) > Self.arrivalPause
+                }
+                if phase == .idle { tracker.touch = false }
                 tracker.interacting = phase == .interacting
                 // Do NOT zero the crown travel here: watchOS reports a crown turn as
                 // `.interacting` too, and this reset (once per turn) is why ten turns
@@ -80,9 +95,16 @@ struct PullToRefresh: ViewModifier {
                 // travel and fired a refresh on their own.
                 tracker.decelerating = phase == .decelerating
                 if tracker.decelerating {
-                    tracker.crown = 0
                     tracker.ready = false
-                    pull.reset()
+                    if tracker.crownTurn {
+                        // The band unwinding after a turn: the travel waits for the next
+                        // turn. Zeroing it here is why only one hard spin could refresh.
+                        pull.set(progress: tracker.crown / Self.crownThreshold, gap: 0)
+                        scheduleCrownIdle()
+                    } else {
+                        tracker.crown = 0
+                        pull.reset()
+                    }
                 }
             }
             .onChange(of: isRefreshing) { _, refreshing in
@@ -101,6 +123,7 @@ struct PullToRefresh: ViewModifier {
 
     private func update(_ overscroll: CGFloat) {
         let t = tracker
+        if t.last < -4, overscroll >= -4 { t.arrived = Date() }
         #if DEBUG
         PerchTrace.updates += 1
         PerchTrace.maxCrown = max(PerchTrace.maxCrown, t.crown)
@@ -108,8 +131,8 @@ struct PullToRefresh: ViewModifier {
         if t.interacting { PerchTrace.iaFrames += 1 }
         if isRefreshing { PerchTrace.rFrames += 1 }
         PerchTrace.refresh = String(
-            format: "n%d mo%.1f o%.1f l%.1f c%.1f mx%.1f ia%d f%d r%d fires%d acc%d iaf%d rf%d ff%d z%d",
-                                    PerchTrace.updates, Double(PerchTrace.maxOverscroll),
+            format: "ph%@ n%d mo%.1f o%.1f l%.1f c%.1f mx%.1f ia%d f%d r%d fires%d acc%d iaf%d rf%d ff%d z%d",
+                                    PerchTrace.phases, PerchTrace.updates, Double(PerchTrace.maxOverscroll),
                                     Double(overscroll), Double(t.last),
                                     Double(t.crown),
                                     Double(PerchTrace.maxCrown),
@@ -134,15 +157,11 @@ struct PullToRefresh: ViewModifier {
             return
         }
         if overscroll > 0 {
-            // Every nudge at the top adds up. A crown detent is a fresh overscroll
-            // (it starts from the top, peaks, and unwinds), while a finger drag keeps
-            // the offset growing — so only a nudge that starts near 0 counts, which
-            // makes the crown work even though watchOS reports its turns with the
-            // scroll view "interacting" like a touch (measured: S17 os=272.5).
+            // Every point of a crown turn that began at the top adds up, across turns.
+            // A frame with no phase at all counts only when it is small: tens of points
+            // at once are a fling whose phase has not arrived yet.
             let delta = overscroll - t.last
-            // A crown nudge moves the band a few points; tens of points in one frame is
-            // a fling, and must not count even if the phase has not updated yet.
-            if delta > 0, delta <= 8, !t.interacting || t.last <= 2 {
+            if delta > 0, !isRefreshing, t.interacting ? t.crownTurn : delta <= 8 {
                 t.crown = min(Self.crownThreshold, t.crown + delta)
                 scheduleCrownDecay()
                 #if DEBUG
@@ -160,6 +179,12 @@ struct PullToRefresh: ViewModifier {
         // there is momentum, and momentum is not a pull (the "scroll fast to the top
         // refreshes by itself" report).
         if !t.interacting, t.crown < Self.crownThreshold {
+            pull.reset()
+            return
+        }
+
+        // The crown spun up from further down and ran into the top: not a pull.
+        if t.interacting, !t.touch, !t.crownTurn {
             pull.reset()
             return
         }
@@ -192,8 +217,8 @@ struct PullToRefresh: ViewModifier {
             guard !Task.isCancelled else { return }
             await MainActor.run {
                 guard !isRefreshing, !tracker.fired else { return }
-                // Hide the arrow, keep the travel: a crown turn is slow (simulator:
-                // ~3.5 pt per turn) and zeroing here meant the pull could never add up.
+                // Hide the arrow, keep the travel: a crown turn is slow (UI tests:
+                // ~6 s apart) and zeroing here meant the pull could never add up.
                 pull.reset()
             }
         }
@@ -431,6 +456,12 @@ private final class OverscrollTracker {
     var fired = false
     /// The list is coasting after a finger release (momentum). Never a pull.
     var decelerating = false
+    /// A finger started this scroll, not the crown.
+    var touch = false
+    /// This interaction is a crown turn that began with the list resting at the top.
+    var crownTurn = false
+    /// When the list last came up to the top.
+    var arrived = Date.distantPast
 }
 
 extension View {
