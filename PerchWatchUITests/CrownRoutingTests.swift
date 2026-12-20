@@ -711,7 +711,7 @@ final class CrownRoutingTests: XCTestCase {
     /// S25 (device report 2026-11-20): the system back chevron was ignored while the
     /// list was still decelerating. Tap it right after a swipe, with no settle.
     func test41_S25_backWhileDecelerating() {
-        scenario("S25", probe: "feed.forYou") {
+        scenario("S25", probe: "feed.forYou", first: FixtureID.photoPost) {
             guard self.tap("post.open." + FixtureID.photoPost) else {
                 return .blocked("the first post's text link was not tappable")
             }
@@ -976,7 +976,7 @@ final class CrownRoutingTests: XCTestCase {
         settle()
         // The feed-name pill: there right after the swipe, gone two seconds later.
         app.swipeLeft()
-        for i in 0..<3 { shot("62-following-pill-\(i)") }
+        for i in 0..<4 { Thread.sleep(forTimeInterval: 0.25); shot("62-following-pill-\(i)") }
         Thread.sleep(forTimeInterval: 2)
         XCTAssertTrue(onScreen("feed.following"), "Following not reached")
         shot("62-following")
