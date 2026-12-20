@@ -52,7 +52,7 @@ struct SettingsPageView: View {
     let page: SettingsPage
 
     var body: some View {
-        content.swipeBack()
+        content.modifier(AccentTint()).swipeBack()
     }
 
     @ViewBuilder private var content: some View {
@@ -99,7 +99,7 @@ private struct DisplaySettings: View {
                 Text("Text size \(Int((textScale * 100).rounded()))%")
             }
 
-            Section("Colour") {
+            Section {
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 3), spacing: 8) {
                     ForEach(AccentChoice.allCases) { choice in
                         Button { accent = choice.rawValue } label: {
@@ -122,6 +122,10 @@ private struct DisplaySettings: View {
                     }
                 }
                 .padding(.vertical, 4)
+            } header: {
+                Text("Colour")
+            } footer: {
+                Text("For switches, badges and chosen buttons.")
             }
 
             Section {

@@ -355,7 +355,6 @@ struct AccountPicker: View {
                     Button { finish() } label: { Image(systemName: "xmark") }
                         .accessibilityLabel("Close")
                         .accessibilityIdentifier("accounts.close")
-                        .tint(Color?.none)
                 }
             }
         }

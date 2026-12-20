@@ -214,7 +214,6 @@ struct WatchRootView: View {
             }
         }
         .environment(\.loadingGlow, glow)
-        .modifier(AccentTint())
         .animation(.easeInOut(duration: 0.2), value: app.sessionExpired)
         .onOpenURL { url in
             launchTarget.handle(url)
@@ -234,15 +233,13 @@ struct WatchRootView: View {
     }
 }
 
-/// Settings > Display > Colour: titles, switches, sliders. A tint also fills the round
-/// toolbar buttons, symbol and all, so each of those resets it with `.tint(nil)`; blue is
-/// the app's own accent and needs none.
+/// Settings > Display > Colour, for switches and sliders. Never around a toolbar or a
+/// sheet: a tint fills the round toolbar buttons, symbol and all.
 struct AccentTint: ViewModifier {
     @AppStorage(PerchSettings.accent) private var accentRaw = AccentChoice.blue.rawValue
 
     func body(content: Content) -> some View {
-        let choice = AccentChoice(rawValue: accentRaw) ?? .blue
-        content.tint(choice == .blue ? nil : choice.color)
+        content.tint((AccentChoice(rawValue: accentRaw) ?? .blue).color)
     }
 }
 
@@ -404,7 +401,6 @@ struct PagerChrome<Content: View>: View {
                     .animation(nil, value: control.page)
                     .accessibilityLabel(control.page == 0 ? "Back to feed" : "Menu")
                     .accessibilityIdentifier("chrome.menuToggle")
-                    .tint(Color?.none)
                     .onAppear { ChromeTrace.itemAppeared(control.page) }
                     .onDisappear { ChromeTrace.itemDisappeared() }
                     .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: {
