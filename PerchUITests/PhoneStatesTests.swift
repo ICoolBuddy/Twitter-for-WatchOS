@@ -47,7 +47,7 @@ final class PhoneStatesTests: PhoneUITestCase {
 
     @MainActor
     func testStateExpiredSession() {
-        checkAllAppearances(prefix: "44-expired-session", state: "expired", open: "accounts") { app, label in
+        checkAllAppearances(prefix: "44-expired-session", open: "accounts", state: "expired") { app, label in
             XCTAssertTrue(waitForAnyText(app, ["X ended this session"], timeout: 15),
                           "\(label): expired-session banner missing")
             XCTAssertTrue(button(app, any: ["Log in again"]).waitForExistence(timeout: 8),
