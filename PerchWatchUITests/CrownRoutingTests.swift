@@ -1044,17 +1044,29 @@ final class CrownRoutingTests: XCTestCase {
         }
     }
 
-    /// S36: the app was left and its feeds are old -> both refresh and start at the top.
+    /// S36: the app was left and its feeds are old -> both refresh and start at the top, and
+    /// the crown works at once. Not `scenario`: its crown check would come after a swipe back
+    /// to a feed, where the simulator's crown is dead since 1.0.0 (SP1; fine on the Watch).
     func test65_S36_enteringStartsAtTop() {
-        scenario("S36", extra: ["-PerchStaleAfter", "1"], probe: "feed.forYou") {
-            if let why = self.scrollBothFeeds() { return .blocked(why) }
-            self.leaveAndReturn()
-            guard let b = self.read("feed.following")?.y else { return .blocked("Following unreadable") }
-            guard self.swipe(to: "feed.forYou", right: true), let a = self.read("feed.forYou")?.y else {
-                return .blocked("no For You after the return")
+        guard Self.selected("S36") else { return }
+        for i in 1...Self.iterations {
+            launch(extra: ["-PerchStaleAfter", "1"])
+            var note = scrollBothFeeds() ?? ""
+            if note.isEmpty {
+                leaveAndReturn()
+                let b = read("feed.following")?.y ?? 999
+                rotate(times: 2)
+                settle()
+                let moved = (read("feed.following")?.y ?? -999) - b
+                _ = swipe(to: "feed.forYou", right: true)
+                let a = read("feed.forYou")?.y ?? 999
+                if a > 0 || b > 0 || moved < 20 { note = "BUG " }
+                note += "For You \(Int(a)), Following \(Int(b)), crown after entering moved \(Int(moved))"
             }
-            guard a <= 0, b <= 0 else { return .blocked("BUG not at the top: For You \(a), Following \(b)") }
-            return .ready("For You \(Int(a)), Following \(Int(b))")
+            let ok = note.hasPrefix("For You")
+            report("S36", i, ok ? "MOVED" : "BLOCKED", note: note)
+            XCTAssertTrue(ok)
+            app.terminate()
         }
     }
 
