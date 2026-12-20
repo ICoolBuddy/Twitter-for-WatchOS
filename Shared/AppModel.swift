@@ -351,6 +351,13 @@ final class AppModel: ObservableObject {
         if let lastError { throw lastError }
     }
 
+    /// The "Fix it" button for a 404: X answers the same way for a renamed endpoint and for
+    /// a rejected signing key, so renew both.
+    func repairEndpoints() async throws {
+        try await refreshEndpoints()
+        if isLoggedIn { try? await refreshMaterial() }
+    }
+
     /// X renames its private endpoints every few weeks (9 of 22 between 2026-11-17 and
     /// 12-20), and a stale one fails as "endpoint changed" until someone presses a button.
     /// The iPhone checks in the background when its list is older than two days, at most

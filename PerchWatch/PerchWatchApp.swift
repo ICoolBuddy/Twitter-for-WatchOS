@@ -597,7 +597,9 @@ struct RouteView: View {
             if let id = app.activeAccount?.user?.id ?? app.viewer?.id {
                 ProfileScreen(target: ProfileTarget(userId: id))
             } else {
-                ComingSoonView()
+                ErrorStateView(error: app.viewerError ?? .network("Your profile hasn't loaded yet.")) {
+                    await app.reloadState()
+                }
             }
         case .notifications:
             NotificationsView()
@@ -615,17 +617,6 @@ struct RouteView: View {
             WatchSettingsView()
         case .debugLog:
             DebugLogView()
-        default:
-            ComingSoonView()
-        }
-    }
-}
-
-struct ComingSoonView: View {
-    var body: some View {
-        VStack(spacing: 6) {
-            Image(systemName: "hammer").font(.title2)
-            Text("Coming in the next milestone.").font(.footnote).multilineTextAlignment(.center)
         }
     }
 }

@@ -144,7 +144,6 @@ struct PullToRefresh: ViewModifier {
             // a fling, and must not count even if the phase has not updated yet.
             if delta > 0, delta <= 8, !t.interacting || t.last <= 2 {
                 t.crown = min(Self.crownThreshold, t.crown + delta)
-                t.crownTouched = Date()
                 scheduleCrownDecay()
                 #if DEBUG
                 PerchTrace.acc += 1
@@ -436,8 +435,6 @@ private final class OverscrollTracker {
     var fired = false
     /// The list is coasting after a finger release (momentum). Never a pull.
     var decelerating = false
-    /// When the crown travel last grew (the idle decay measures quiet from here).
-    var crownTouched = Date.distantPast
 }
 
 extension View {

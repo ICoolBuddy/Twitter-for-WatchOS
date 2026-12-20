@@ -190,7 +190,7 @@ struct ErrorState: View {
             defer { working = false }
             do {
                 switch error.recovery {
-                case .refreshEndpoints: try await app.refreshEndpoints()
+                case .refreshEndpoints: try await app.repairEndpoints()
                 case .refreshMaterial: try await app.refreshMaterial()
                 default: break
                 }

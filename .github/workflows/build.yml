@@ -64,7 +64,8 @@ jobs:
       - name: Archive (unsigned)
         run: |
           mkdir -p build
-          EXTRA=()
+          # Every build gets a higher number, so an install is always an update.
+          EXTRA=("CURRENT_PROJECT_VERSION=${{ github.run_number }}")
           if [ -n "${{ github.event.inputs.bundle_id }}" ]; then
             EXTRA+=("PERCH_BUNDLE_ID=${{ github.event.inputs.bundle_id }}")
           fi

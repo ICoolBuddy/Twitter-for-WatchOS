@@ -43,35 +43,9 @@ enum Route: Hashable {
     /// One saved post (by tweet id): a route like every other pushed screen, so the
     /// corner back, the swipe and the system chevron all pop the same stack.
     case savedPost(String)
-    case messages
-    case conversation(DMConversation)
     case settings
     case debugLog
     case profileMe
-}
-
-extension Route {
-    /// The title the system bar used to draw (the pushed screens hide it now, so the
-    /// back control and the title no longer get replaced by a system chevron mid-pop).
-    var title: String {
-        switch self {
-        case .post: return "Post"
-        case .user(let name): return "@" + name
-        case .userId: return "Profile"
-        case .userFeed: return "Posts"
-        case .notifications: return "Notifications"
-        case .search: return "Search"
-        case .bookmarks: return "Bookmarks"
-        case .likes: return "Likes"
-        case .saved: return "Saved"
-        case .savedPost: return "Saved post"
-        case .messages: return "Messages"
-        case .conversation: return "Message"
-        case .settings: return "Settings"
-        case .debugLog: return "Request log"
-        case .profileMe: return "Profile"
-        }
-    }
 }
 
 /// Sizes and fonts. The Watch feed follows the Parrot look: big 19 pt text,
@@ -631,7 +605,7 @@ struct ErrorStateView: View {
             // One remedy per error: XKit decided which one fits (`XError.recovery`).
             case .refreshEndpoints:
                 Button(working ? "Updating…" : "Update endpoints", action: SwipeGuard.run {
-                    recover { try await app.refreshEndpoints() }
+                    recover { try await app.repairEndpoints() }
                 })
                 .frame(maxWidth: .infinity)
                 .disabled(working)
@@ -731,23 +705,6 @@ struct PagingFooter<Item: Identifiable & Hashable>: View {
             .frame(maxWidth: .infinity)
             .padding(.vertical, 14)
             .accessibilityElement(children: .combine)
-        }
-    }
-}
-
-struct LoadMoreRow: View {
-    let isLoading: Bool
-    let reachedEnd: Bool
-    let action: () -> Void
-
-    var body: some View {
-        if isLoading {
-            ProgressView().frame(maxWidth: .infinity)
-        } else if !reachedEnd {
-            Button("Load more", action: SwipeGuard.run {
-                action()
-            })
-            .frame(maxWidth: .infinity)
         }
     }
 }
