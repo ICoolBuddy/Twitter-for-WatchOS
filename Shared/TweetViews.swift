@@ -369,6 +369,9 @@ struct PostActionRow: View {
     // Not AppModel: observing it re-rendered every visible row on unrelated changes
     // (badge, busy message). The store carries the client.
     @EnvironmentObject private var posts: PostStateStore
+    /// The Text size setting covers the whole post, its actions included.
+    @AppStorage(PerchSettings.textSize) private var textSizeRaw = PerchTextSize.medium.rawValue
+    private var scale: CGFloat { (PerchTextSize(rawValue: textSizeRaw) ?? .medium).scale }
 
     @State private var sendingReply = false
     @State private var replyStatus: String?
@@ -503,13 +506,13 @@ struct PostActionRow: View {
     private func glyph(_ name: String, active: Bool, color: Color, count: Int?) -> some View {
         HStack(spacing: 4) {
             Image(systemName: name)
-                .font(.system(size: 17))
-                .frame(height: 19)
+                .font(.system(size: 17 * scale))
+                .frame(height: 19 * scale)
             if let count, count > 0 {
                 // Bounded and shrinkable: long counts ("999K", "1.2M") used to
                 // push past their quarter and overlap the neighbouring action.
                 Text(count.compact)
-                    .font(.system(size: 12, weight: .medium))
+                    .font(.system(size: 12 * scale, weight: .medium))
                     .monospacedDigit()
                     .lineLimit(1)
                     .minimumScaleFactor(0.5)

@@ -228,7 +228,7 @@ struct TouchDownControl<Label: View>: View {
 
 /// The top-left corner where watchOS draws the back chevron, as a tap target that
 /// works while the list below is still moving.
-private struct BackCornerTap: View {
+struct BackCornerTap: View {
     let action: () -> Void
     @State private var last = Date.distantPast
 
@@ -257,7 +257,6 @@ private struct BackCornerTap: View {
 @MainActor
 final class LaunchTarget: ObservableObject {
     static let shared = LaunchTarget()
-    static let notificationsURL = URL(string: "perch://notifications")!
     @Published var openNotifications = false
 }
 

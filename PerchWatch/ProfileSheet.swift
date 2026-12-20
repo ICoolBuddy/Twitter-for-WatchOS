@@ -58,6 +58,13 @@ struct ProfileSheet: View {
             // A profile opened inside this sheet is pushed in its stack, never a
             // second sheet, so exactly one media host exists at a time.
             .environment(\.pushProfile, pushProfile)
+            // Same touch-down back as the root's: the system chevron ignores a tap while
+            // the post pushed here is still scrolling.
+            .overlay(alignment: .topLeading) {
+                if !path.isEmpty, presenter.target == nil {
+                    BackCornerTap { if !path.isEmpty { path.removeLast() } }
+                }
+            }
 
             MediaHost()
         }

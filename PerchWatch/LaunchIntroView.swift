@@ -18,6 +18,7 @@ struct LaunchIntroView: View {
 
     @ObservedObject private var app = AppModel.shared
     @ObservedObject private var activity = FeedActivity.shared
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var shown = false
 
     private static let maximum: UInt64 = 3_000_000_000
@@ -33,13 +34,13 @@ struct LaunchIntroView: View {
                 Image(systemName: "bird.fill")
                     .font(.system(size: 46))
                     .foregroundStyle(.white)
-                    .scaleEffect(shown ? 1 : 0.55)
+                    .scaleEffect(shown || reduceMotion ? 1 : 0.55)
                     .opacity(shown ? 1 : 0)
                 Text("Perch")
                     .font(.system(size: 19, weight: .semibold))
                     .foregroundStyle(.white)
                     .opacity(shown ? 1 : 0)
-                    .offset(y: shown ? 0 : 8)
+                    .offset(y: shown || reduceMotion ? 0 : 8)
             }
         }
         .transition(.opacity)
