@@ -21,7 +21,7 @@ struct WatchSettingsView: View {
                 row(.sound, "Sound & touch", "speaker.wave.2.fill", .pink)
             }
             Section {
-                row(.account, "iPhone & account", "iphone", .gray)
+                row(.account, "Account", "person.fill", .gray)
                 row(.debug, "Debug", "wrench.and.screwdriver.fill", .orange)
             }
         }
@@ -52,7 +52,7 @@ struct SettingsPageView: View {
     let page: SettingsPage
 
     var body: some View {
-        content.swipeBack()
+        content.modifier(AccentTint()).swipeBack()
     }
 
     @ViewBuilder private var content: some View {
@@ -91,6 +91,9 @@ private struct DisplaySettings: View {
                     Image(systemName: "textformat.size.larger")
                 }
                 .accessibilityValue("\(Int((textScale * 100).rounded())) percent")
+                // It draws its own platter.
+                .listRowBackground(Color.clear)
+                .listRowInsets(EdgeInsets())
                 Toggle("Bold text", isOn: $boldText)
             } header: {
                 Text("Text size \(Int((textScale * 100).rounded()))%")
@@ -166,7 +169,7 @@ private struct FeedSettings: View {
             Section {
                 Toggle("Refresh when opening", isOn: $autoRefreshOnOpen)
             } footer: {
-                Text("When off, you see the last posts until you pull down or turn the crown.")
+                Text("When off, you see the last posts until you refresh.")
             }
         }
         .navigationTitle("Feed")
@@ -316,7 +319,7 @@ private struct AccountSettings: View {
                 }
             }
         }
-        .navigationTitle("iPhone & account")
+        .navigationTitle("Account")
         .confirmationDialog("Log out of Perch on Watch and iPhone?", isPresented: $confirmLogout) {
             Button("Log out", role: .destructive) { Task { await app.logout() } }
         }

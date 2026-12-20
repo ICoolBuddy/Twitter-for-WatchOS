@@ -133,7 +133,7 @@ struct MenuView: View {
                 if current {
                     Image(systemName: "checkmark")
                         .font(.system(size: 12, weight: .bold))
-                        .foregroundStyle(.blue)
+                        .foregroundStyle(AccentChoice.current.color)
                 }
             }
         }

@@ -95,7 +95,6 @@ struct WatchRootView: View {
     /// own the crown) exactly while it is the last element of this path.
     @StateObject private var nav = Navigator()
     @ObservedObject private var launchTarget = LaunchTarget.shared
-    @AppStorage(PerchSettings.accent) private var accentRaw = AccentChoice.blue.rawValue
     /// Held, not observed: only `ScreenGlow` redraws when loading starts or stops.
     @State private var glow = LoadingGlow()
 
@@ -148,6 +147,16 @@ struct WatchRootView: View {
             // and below the media viewer.
             ScreenGlow(glow: glow)
                 .zIndex(1)
+            // Between the menu button and the clock, where there is nothing to cover.
+            if app.canBrowse {
+                FeedNamePill(page: pager.page)
+                    .offset(x: -4)
+                    .padding(.top, 23)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                    .ignoresSafeArea()
+                    .allowsHitTesting(false)
+                    .zIndex(1)
+            }
             // Media is an overlay, not a cover: a watchOS cover is always opaque, so
             // the swipe-down could never reveal the feed. The viewer's own background
             // fades from black to clear while it is dragged (and back on release).
@@ -205,7 +214,6 @@ struct WatchRootView: View {
             }
         }
         .environment(\.loadingGlow, glow)
-        .tint((AccentChoice(rawValue: accentRaw) ?? .blue).color)
         .animation(.easeInOut(duration: 0.2), value: app.sessionExpired)
         .onOpenURL { url in
             launchTarget.handle(url)
@@ -222,6 +230,16 @@ struct WatchRootView: View {
         .onChange(of: app.activeAccountId) { _, _ in
             if app.canBrowse { nav.path = [] }
         }
+    }
+}
+
+/// Settings > Display > Colour, for switches and sliders. Never around a toolbar or a
+/// sheet: a tint fills the round toolbar buttons, symbol and all.
+struct AccentTint: ViewModifier {
+    @AppStorage(PerchSettings.accent) private var accentRaw = AccentChoice.blue.rawValue
+
+    func body(content: Content) -> some View {
+        content.tint((AccentChoice(rawValue: accentRaw) ?? .blue).color)
     }
 }
 
@@ -459,11 +477,10 @@ private struct FeedNamePill: View {
         // A ZStack (not a bare `if`) so the observer stays alive while the pill is hidden.
         ZStack(alignment: .top) {
             if let shown {
-                Label(shown == 2 ? "Following" : "For You",
-                      systemImage: shown == 2 ? "person.2.fill" : "sparkles")
+                Text(shown == 2 ? "Following" : "For You")
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(.white)
-                    .padding(.horizontal, 11)
+                    .padding(.horizontal, 10)
                     .padding(.vertical, 5)
                     .glassPlatter(Capsule(), interactive: false)
                     .id(shown)
@@ -539,12 +556,6 @@ struct RootPager: View {
             RefreshStatus(isRefreshing: forYou.isRefreshing || following.isRefreshing,
                           failed: visibleError)
                 .padding(.bottom, 4)
-                .allowsHitTesting(false)
-        }
-        // On the pager, not in a page: it stands still while the feeds slide under it.
-        .overlay(alignment: .top) {
-            FeedNamePill(page: control.page)
-                .padding(.top, 4)
                 .allowsHitTesting(false)
         }
         .onAppear {

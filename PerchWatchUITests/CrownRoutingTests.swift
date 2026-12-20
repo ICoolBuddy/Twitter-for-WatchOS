@@ -907,32 +907,46 @@ final class CrownRoutingTests: XCTestCase {
     func test60_settingsShots() {
         guard Self.selected("SHOT7") else { return }
         launch()
-        guard tap("chrome.menuToggle", attempts: 1) else { XCTFail("no menu button"); return }
-        settle()
-        guard slowScrollTap("menu.settings", label: "Settings", fromTop: false) else { XCTFail("no Settings row"); return }
-        settle()
-        shot("96-settings")
+        guard openSettings() else { return }
+        shot("96-settings-0")
+        nudge(); shot("96-settings-1")
+        nudge(); shot("96-settings-2")
         for page in ["display", "feed", "notifications", "battery", "sound", "account", "debug"] {
             guard slowScrollTap("settings." + page) else { XCTFail("no \(page) row"); continue }
             settle()
             shot("97-\(page)-0")
-            for i in 1...(page == "display" ? 4 : 2) { app.swipeUp(velocity: .slow); settle(); shot("97-\(page)-\(i)") }
+            for i in 1...(page == "display" ? 6 : 2) { nudge(); shot("97-\(page)-\(i)") }
             _ = tapSystemBack()
             settle()
         }
         app.terminate()
         // Big bold text, small photos, another colour: straight from the stored settings.
         launch(extra: ["-textScale", "1.4", "-boldText", "YES", "-photoStyle", "small", "-accentChoice", "orange"])
-        shot("98-custom-feed")
-        app.swipeUp(velocity: .slow)
+        shot("98-custom-feed-0")
+        for i in 1...3 { nudge(); shot("98-custom-feed-\(i)") }
+        guard openSettings() else { return }
+        guard slowScrollTap("settings.battery") else { XCTFail("no battery row"); return }
         settle()
-        shot("98-custom-feed-2")
-        guard tap("chrome.menuToggle", attempts: 1) else { return }
-        settle()
-        shot("98-custom-menu")
+        shot("98-custom-switches")
         app.terminate()
         launch(extra: ["-PerchScreen", "faces"])
         shot("99-complications")
+    }
+
+    private func openSettings() -> Bool {
+        guard tap("chrome.menuToggle", attempts: 1) else { XCTFail("no menu button"); return false }
+        settle()
+        guard slowScrollTap("menu.settings", label: "Settings", fromTop: false) else { XCTFail("no Settings row"); return false }
+        settle()
+        return true
+    }
+
+    /// A finger drag of under half a screen that stops where it is let go.
+    private func nudge() {
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.97, dy: 0.80))
+            .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.97, dy: 0.38)),
+                   withVelocity: .slow, thenHoldForDuration: 0.2)
+        Thread.sleep(forTimeInterval: 0.6)
     }
 
     /// SHOT6: every screen with buttons of its own, for the look of them.
@@ -940,26 +954,21 @@ final class CrownRoutingTests: XCTestCase {
         guard Self.selected("SHOT6") else { return }
         launch()
         shot("90-feed")
-        app.swipeUp(velocity: .slow)
-        settle()
-        shot("91-feed-actions")
-        for (i, _) in (0..<3).enumerated() { app.swipeUp(velocity: .slow); settle(); shot("92-feed-\(i)") }
-        app.swipeDown(velocity: .fast); app.swipeDown(velocity: .fast)
-        settle()
-        guard tap("avatar." + FixtureID.photoPost) else { XCTFail("no avatar"); return }
+        for i in 0..<7 { nudge(); shot("92-feed-\(i)") }
+        app.terminate()
+        launch()
+        guard tap("avatar." + FixtureID.photoPost, attempts: 1) else { XCTFail("no avatar"); return }
         _ = probe("profile").waitForExistence(timeout: 10)
-        app.swipeUp(velocity: .slow)
-        settle()
-        shot("93-profile-follow")
-        for (row, label) in [("menu.notifications", "Notifications"), ("menu.search", "Search"),
-                             ("menu.saved", "Saved"), ("menu.settings", "Settings")] {
+        for i in 0..<3 { nudge(); shot("93-profile-\(i)") }
+        for (row, label) in [("menu.notifications", "Notifications"), ("menu.search", "Search"), ("menu.saved", "Saved")] {
+            app.terminate()
             launch()
             guard tap("chrome.menuToggle", attempts: 1) else { XCTFail("no menu button"); return }
             settle()
             guard slowScrollTap(row, label: label, fromTop: false) else { XCTFail("no \(label) row"); continue }
             settle(); settle()
-            shot("94-\(label)")
-            for i in 0..<(label == "Settings" ? 6 : 1) { app.swipeUp(velocity: .slow); settle(); shot("95-\(label)-\(i)") }
+            shot("94-\(label)-0")
+            nudge(); shot("94-\(label)-1")
         }
     }
 
