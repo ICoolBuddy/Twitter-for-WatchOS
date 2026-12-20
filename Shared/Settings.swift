@@ -75,7 +75,7 @@ enum PerchSettings {
 
 /// The app's colour: titles, the chosen button, unread marks.
 enum AccentChoice: String, CaseIterable, Identifiable {
-    case blue, indigo, purple, pink, red, orange, yellow, green, mint, white
+    case blue, violet, purple, pink, red, orange, yellow, green, mint, white
 
     /// For the picker: three a row, a last one alone stands in the middle.
     static let rows: [[AccentChoice]] = stride(from: 0, to: allCases.count, by: 3).map {
@@ -88,8 +88,9 @@ enum AccentChoice: String, CaseIterable, Identifiable {
     var color: Color {
         switch self {
         case .blue: return Color(red: 0.114, green: 0.608, blue: 0.941)      // X's own blue
-        // Lighter than the system's indigo, which is hard to read as a title on black.
-        case .indigo: return Color(red: 0.43, green: 0.42, blue: 1.0)
+        // The hue of #5D3FD3, lighter: that one is 2.4:1 on a dark card, this is 3.5:1
+        // there and 4.6:1 as a title on black.
+        case .violet: return Color(red: 0.478, green: 0.353, blue: 0.961)
         case .purple: return .purple
         case .pink: return .pink
         case .red: return .red
