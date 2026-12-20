@@ -478,6 +478,9 @@ public actor LiveXClient: XClient {
 
             switch status {
             case 200..<300:
+                // A web page with status 200 (a hotel's login page): a follow sent into it
+                // did not happen. Some endpoints do answer with nothing at all.
+                if json.isNull, !data.isEmpty { throw XError.decoding(label) }
                 return json
             case 401:
                 await store.markSessionExpired(forAuthToken: creds.authToken)

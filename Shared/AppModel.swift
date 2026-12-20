@@ -433,7 +433,7 @@ final class AppModel: ObservableObject {
         // Settings > Notifications > "Check for new ones": off means not one request, from
         // the menu, the wrist-raise and the background alike (they all come through here).
         guard canBrowse, PerchSettings.isOn(PerchSettings.checkNotifications) else { return }
-        guard force || Date().timeIntervalSince(lastBadgeFetch) > Self.pollInterval else { return }
+        guard force || abs(Date().timeIntervalSince(lastBadgeFetch)) > Self.pollInterval else { return }
         let stamp = badgeStamp
         let account = activeAccountId
         badgeRequest = account

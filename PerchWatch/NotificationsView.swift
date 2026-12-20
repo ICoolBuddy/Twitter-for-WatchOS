@@ -46,6 +46,7 @@ struct NotificationsView: View {
             let configuration = list.configuration
             if list.isEmpty, let cached = await OfflineCache.loadAsync(CachedNotifications.self, name: cacheName) {
                 list.seed(cached.items, savedAt: cached.savedAt, configuration: configuration)
+                if !Task.isCancelled, cached.read == true { markedRead = true }
             }
             if !Task.isCancelled, !list.hasLoadedFirstPage { await list.refresh() }
         }
@@ -55,6 +56,8 @@ struct NotificationsView: View {
     private struct CachedNotifications: Codable {
         var items: [XNotification]
         var savedAt: Date
+        /// X was told these were seen: no unread dots when they come back from the cache.
+        var read: Bool?
     }
 
     private var cacheName: String { "notifications-" + kind.rawValue }
@@ -95,6 +98,7 @@ struct NotificationsView: View {
             ImageLoader.shared.lookAhead(near: ImageLoader.pictures(of: near), far: ImageLoader.pictures(of: far))
         }
         let cacheName = self.cacheName
+        let key = taskKey
         list.onFirstPage = { items, top in
             if !items.isEmpty {
                 OfflineCache.save(CachedNotifications(items: Array(items.prefix(40)), savedAt: Date()), name: cacheName)
@@ -109,8 +113,11 @@ struct NotificationsView: View {
             Task {
                 await app.clearNotificationBadge(topCursor: top)
                 if app.badge.notifications == 0 {
-                    markedRead = true
                     UnreadAlerts.clear()
+                    guard configuredKey == key else { return }
+                    markedRead = true
+                    OfflineCache.save(CachedNotifications(items: Array(items.prefix(40)), savedAt: Date(), read: true),
+                                      name: cacheName)
                 }
             }
         }

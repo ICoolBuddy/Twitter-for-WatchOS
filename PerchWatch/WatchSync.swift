@@ -107,13 +107,17 @@ final class WatchSync: NSObject, ObservableObject, SyncChannel {
     /// Ask the iPhone to (re)send the session.
     func syncNow() { request(wantConfig: false) }
 
+    /// Asked before the link was up (an expired session right after launch): asked then.
+    private var requestWaiting = false
+
     private func request(wantConfig: Bool) {
         let s = WCSession.default
         guard s.activationState == .activated else {
-            // Activation completes shortly; `activationDidCompleteWith` asks then.
+            requestWaiting = true
             status = .unavailable("Connecting to iPhone…")
             return
         }
+        requestWaiting = false
         var message: [String: Any] = ["request": "sync"]
         if wantConfig { message["wantConfig"] = true }
         // Tell the iPhone what we already applied, so it can resend when it is ahead.
@@ -266,6 +270,9 @@ extension WatchSync: WCSessionDelegate {
             } else if !box.value.isEmpty {
                 self.status = .waiting
                 self.receive(box.value)
+                if self.requestWaiting { self.syncNow() }
+            } else if self.requestWaiting {
+                self.syncNow()
             } else if await AppModel.shared.store.credentials == nil {
                 // Nothing cached and not logged in: ask the iPhone once (a tap on
                 // "Sync from iPhone" before activation finished was lost before).

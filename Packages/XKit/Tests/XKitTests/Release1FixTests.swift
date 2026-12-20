@@ -148,4 +148,23 @@ final class Release1FixTests: XCTestCase {
         XCTAssertFalse(XParser.isStatusLink("https://x.com/b/status/2001", id: "200"))
         XCTAssertFalse(XParser.isStatusLink("https://example.com/?u=https://x.com/b/status/200", id: "200"))
     }
+
+    /// The Watch's clock set back an hour must not put every request to sleep for an hour.
+    func testAClockSetBackDoesNotStallRequests() async throws {
+        let limiter = RateLimiter(minimumGap: 0.01)
+        let now = Date()
+        try await limiter.acquire(now: now)
+        let start = Date()
+        try await limiter.acquire(now: now.addingTimeInterval(-3600))
+        XCTAssertLessThan(Date().timeIntervalSince(start), 5)
+    }
+
+    /// Thread and first post share a row, so that one replaces the other.
+    func testAThreadKeepsTheRowOfItsFirstPost() throws {
+        let items = XParser.timeline(MockData.json("home_timeline")).items
+        guard let tweet = items.lazy.compactMap({ item -> XTweet? in
+            if case .tweet(let t) = item { return t } else { return nil }
+        }).first else { throw XCTSkip("no single post in the fixture") }
+        XCTAssertEqual(TimelineItem.tweet(tweet).id, TimelineItem.conversation([tweet]).id)
+    }
 }

@@ -118,6 +118,7 @@ final class SavedStore: ObservableObject {
     /// failed for good.
     func resumeIncomplete() {
         guard !resuming else { return }
+        forgetMissingFiles()
         let pending = items.filter { (isIncomplete($0) || needsPoster($0)) && !isGivenUp($0) }
         guard !pending.isEmpty else { return }
         resuming = true
@@ -126,6 +127,34 @@ final class SavedStore: ObservableObject {
             for post in pending where isSaved(post.id) { await download(post).value }
         }
     }
+
+    /// Names whose files are gone are dropped once per launch, so that they are fetched
+    /// again: such a post showed grey boxes with no way to repair it.
+    private func forgetMissingFiles() {
+        guard !checkedFiles, !items.isEmpty,
+              let names = try? FileManager.default.contentsOfDirectory(atPath: directory.path) else { return }
+        checkedFiles = true
+        let present = Set(names)
+        func isGone(_ name: String?) -> Bool {
+            guard let name, !name.isEmpty else { return false }
+            return !present.contains(name)
+        }
+        var changed = false
+        for i in items.indices where !saving.contains(items[i].id) {
+            var post = items[i]
+            if isGone(post.avatarFile) { post.avatarFile = nil }
+            if isGone(post.videoFile) { post.videoFile = nil }
+            if isGone(post.posterFile) { post.posterFile = nil }
+            post.mediaFiles = post.mediaFiles.map { isGone($0) ? "" : $0 }
+            guard post.avatarFile != items[i].avatarFile || post.videoFile != items[i].videoFile
+                    || post.posterFile != items[i].posterFile || post.mediaFiles != items[i].mediaFiles else { continue }
+            items[i] = post
+            changed = true
+        }
+        if changed { persist() }
+    }
+
+    private var checkedFiles = false
 
     private func isGivenUp(_ post: SavedPost) -> Bool {
         post.problem != nil && (post.failedAttempts ?? 0) >= Limit.attempts

@@ -224,7 +224,10 @@ struct WatchRootView: View {
         .onChange(of: launchTarget.openFeed, initial: true) { _, _ in openRequestedScreen() }
         // Logout: do not restore the old stack when the next session appears.
         .onChange(of: app.canBrowse) { _, canBrowse in
-            if !canBrowse { nav.path = [] }
+            if !canBrowse {
+                nav.path = []
+                pager.reset()
+            }
             openRequestedScreen()
         }
         // A synced account switch must not leave a pushed post/profile from the
@@ -379,6 +382,13 @@ final class PagerControl: ObservableObject {
     func toggle() {
         if page == 0 { go(lastFeed) } else { go(0) }
     }
+
+    /// After a logout (done from the menu page) the next login starts on the chosen feed.
+    func reset() {
+        wasMoved = false
+        page = 1
+        lastFeed = 1
+    }
 }
 
 /// Hosts the root's leading toolbar item. Its body depends only on the pager control,
@@ -410,6 +420,7 @@ struct PagerChrome<Content: View>: View {
                     .overlay(alignment: .topTrailing) { UnreadDot(show: control.page != 0) }
                     .animation(nil, value: control.page)
                     .accessibilityLabel(control.page == 0 ? "Back to feed" : "Menu")
+                    .modifier(UnreadValue(show: control.page != 0))
                     .accessibilityIdentifier("chrome.menuToggle")
                     .onAppear { ChromeTrace.itemAppeared(control.page) }
                     .onDisappear { ChromeTrace.itemDisappeared() }
@@ -418,6 +429,16 @@ struct PagerChrome<Content: View>: View {
                     }
                 }
             }
+    }
+}
+
+/// The dot, for VoiceOver.
+private struct UnreadValue: ViewModifier {
+    let show: Bool
+    @EnvironmentObject private var app: AppModel
+
+    func body(content: Content) -> some View {
+        content.accessibilityValue(show && app.badge.notifications > 0 ? "\(app.badge.notifications) unread" : "")
     }
 }
 
@@ -634,7 +655,8 @@ struct RootPager: View {
         let list = onFollowing ? following : forYou
         let place = onFollowing ? followingPlace : forYouPlace
         guard list.hasLoadedFirstPage, !list.isFetching, place.atTop else { return }
-        if let last = list.lastUpdated, Date().timeIntervalSince(last) < Self.staleAfter { return }
+        // `abs`: after the clock was set back, "in the future" is not "just now".
+        if let last = list.lastUpdated, abs(Date().timeIntervalSince(last)) < Self.staleAfter { return }
         Task { await list.refreshNewer() }
     }
 

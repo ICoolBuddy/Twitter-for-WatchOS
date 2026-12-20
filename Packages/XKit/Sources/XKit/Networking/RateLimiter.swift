@@ -20,6 +20,9 @@ public actor RateLimiter {
     /// Throws `.rateLimited` if we are backing off, otherwise waits out the minimum gap.
     public func acquire(key: String = "", now: Date = Date()) async throws {
         if let until = blockedUntil[key], until > now { throw XError.rateLimited(until: until) }
+        // `lastRequest` may lie a little ahead (requests already queued), but never by this
+        // much: then the clock was set back, and the gap must not become an hour's sleep.
+        if lastRequest.timeIntervalSince(now) > 30 { lastRequest = now }
         let wait = minimumGap - now.timeIntervalSince(lastRequest)
         lastRequest = now.addingTimeInterval(max(0, wait))
         if wait > 0 { try await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000)) }
