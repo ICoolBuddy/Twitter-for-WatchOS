@@ -27,8 +27,9 @@ https://raw.githubusercontent.com/<you>/<repo>/main/endpoints.json
 
 ```
 Packages/XKit/   networking, parsing, transaction-id, endpoints (Swift package; tests run in CI)
-Perch/           iOS app
+Perch/           iOS app (connects accounts, no feeds)
 PerchWatch/      watchOS app
+PerchWidget/     Watch complications (For You, Following, Notifications, Perch)
 Shared/          SwiftUI/view-model code compiled into both apps
 project.yml      XcodeGen spec (the .xcodeproj is generated on CI)
 ```
@@ -38,6 +39,10 @@ project.yml      XcodeGen spec (the .xcodeproj is generated on CI)
 - Push → CI generates the project, runs XKit tests, archives unsigned, uploads `Perch-unsigned-ipa`.
 - The same tests run in CI on the macOS runner; the package is Foundation-only, so
   `cd Packages/XKit && swift test` also works on Linux (Swift 6.x toolchain).
+- Watch checks: run the *Crown matrix* workflow by hand (`only` picks scenarios). It also fails when
+  the complications crash. `configurationDisplayName` and `description` of a widget must be fixed
+  texts: WidgetKit stops the whole extension on an interpolated one.
+- iPhone checks: the *iPhone screens* workflow (screenshots and accessibility audits).
 
 ## Account safety
 
