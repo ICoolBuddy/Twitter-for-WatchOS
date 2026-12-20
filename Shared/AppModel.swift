@@ -113,7 +113,8 @@ final class AppModel: ObservableObject {
     /// Reads the stored session. Assigns only values that changed, so a burst of store
     /// events (one sync payload writes several things) does not redraw the whole app
     /// for each of them.
-    func reloadState() async {
+    /// `loadsViewer: false` in the background: a profile nobody is looking at can wait.
+    func reloadState(loadsViewer: Bool = true) async {
         #if DEBUG
         if hasDebugSession { return }
         #endif
@@ -145,7 +146,7 @@ final class AppModel: ObservableObject {
         // The viewer belongs to one account: a synced/removed account change drops it.
         if viewerAccountId != activeAccountId { setViewer(nil, for: nil) }
         if viewer == nil, let cached = activeAccount?.user { setViewer(cached, for: activeAccountId) }
-        if viewer == nil, canBrowse { startViewerLoad() }
+        if viewer == nil, canBrowse, loadsViewer { startViewerLoad() }
         if !stateLoaded { stateLoaded = true }
     }
 

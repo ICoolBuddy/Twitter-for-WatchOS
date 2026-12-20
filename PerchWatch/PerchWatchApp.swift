@@ -73,6 +73,7 @@ struct PerchWatchApp: App {
                 BackgroundRefresh.scheduleSoon()
                 Task { await app.refreshBadge() }
                 Task { await app.posts.flush(client: app.client) }
+                SavedStore.shared.resumeIncomplete()
             // The decoded images stay: clearing them on every wrist-down made the feed
             // blink grey on every wrist-up. The cache is bounded (24 MB) and NSCache
             // empties itself under memory pressure.
@@ -761,8 +762,10 @@ final class PerchWatchDelegate: NSObject, WKApplicationDelegate {
                 Task { @MainActor in
                     // The iPhone sent something while the app was not running: completing
                     // at once suspended it again before the payload was applied.
+                    let done = Once { delivery.setTaskCompletedWithSnapshot(false) }
+                    delivery.expirationHandler = { Task { @MainActor in done.fire() } }
                     await WatchSync.shared.drainPending()
-                    delivery.setTaskCompletedWithSnapshot(false)
+                    done.fire()
                 }
             } else {
                 task.setTaskCompletedWithSnapshot(false)

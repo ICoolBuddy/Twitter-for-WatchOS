@@ -51,9 +51,15 @@ struct FeedProvider: TimelineProvider {
             return [FeedEntry(date: now, item: nil, signedOut: snapshot.isSignedOut)]
         }
         let turns = items.count == 1 ? 1 : items.count * 4 + 1
-        return (0..<turns).map {
+        var entries = (0..<turns).map {
             FeedEntry(date: now.addingTimeInterval(Double($0) * 15 * 60), item: items[$0 % items.count], signedOut: false)
         }
+        // Drawn again at midnight, when the time turns into a day.
+        let midnight = ComplicationTime.nextDay(after: now)
+        if entries[entries.count - 1].date < midnight {
+            entries.append(FeedEntry(date: midnight, item: items[0], signedOut: false))
+        }
+        return entries
     }
 }
 
@@ -86,7 +92,7 @@ private struct FeedEntryView: View {
     let symbol: String
 
     var body: some View {
-        FeedComplicationView(title: title, symbol: symbol, item: entry.item, signedOut: entry.signedOut, family: family)
+        FeedComplicationView(title: title, symbol: symbol, item: entry.item, signedOut: entry.signedOut, family: family, now: entry.date)
             .containerBackground(for: .widget) { Color.clear }
             .widgetURL(URL(string: "perch://feed/\(feed)" + postPath))
     }
@@ -169,8 +175,11 @@ struct PerchComplicationProvider: TimelineProvider {
     }
 
     func getTimeline(in context: Context, completion: @escaping (Timeline<ComplicationEntry>) -> Void) {
-        let entry = ComplicationEntry(date: Date(), snapshot: AppGroup.loadSnapshot() ?? .empty)
-        completion(Timeline(entries: [entry], policy: .never))
+        let snapshot = AppGroup.loadSnapshot() ?? .empty
+        let now = Date()
+        completion(Timeline(entries: [now, ComplicationTime.nextDay(after: now)].map {
+            ComplicationEntry(date: $0, snapshot: snapshot)
+        }, policy: .never))
     }
 }
 
@@ -200,6 +209,7 @@ struct ComplicationView: View {
             default: circular
             }
         }
+        .privacySensitive()
         .containerBackground(for: .widget) { Color.clear }
         // The number on the face is what was tapped: open on it. Nothing unread = the feed.
         .widgetURL(entry.snapshot.unread > 0 ? URL(string: "perch://notifications") : nil)
@@ -235,9 +245,9 @@ struct ComplicationView: View {
                     .font(.headline)
                     .lineLimit(1)
                 // When this post arrived, so an old one does not pass for a new one.
-                if !trimmedText.isEmpty {
+                if !trimmedText.isEmpty, let time = ComplicationTime.text(entry.snapshot.updated, now: entry.date) {
                     Spacer(minLength: 2)
-                    Text(entry.snapshot.updated, style: .time)
+                    Text(time)
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
@@ -277,6 +287,7 @@ struct ComplicationView: View {
     private var bodyText: String {
         if entry.snapshot.isSignedOut { return "Log in on your iPhone" }
         if !trimmedText.isEmpty { return trimmedText }
+        if entry.snapshot.checksOff == true { return "Checks are off in Settings." }
         // `unread` is the notification badge, not a count of new posts.
         let n = entry.snapshot.unread
         return n > 0 ? "\(n) unread notification\(n == 1 ? "" : "s")" : "No new notifications"

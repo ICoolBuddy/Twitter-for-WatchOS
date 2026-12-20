@@ -218,7 +218,11 @@ private struct NotificationSettings: View {
         .onChange(of: checks) { _, on in
             if on {
                 BackgroundRefresh.scheduleSoon()
-                Task { await app.refreshBadge(force: true) }
+                Task {
+                    await app.refreshBadge(force: true)
+                    // Also when the count is still 0: the face said "Checks are off".
+                    await ComplicationPublisher.publish()
+                }
             } else {
                 app.forgetBadge()
                 UnreadAlerts.clear()

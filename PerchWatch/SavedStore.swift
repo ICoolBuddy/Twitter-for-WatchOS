@@ -100,22 +100,27 @@ final class SavedStore: ObservableObject {
     let directory: URL
     private var indexURL: URL { directory.appendingPathComponent("saved.json") }
 
+    private var resuming = false
+
     private init() {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
         directory = base.appendingPathComponent("PerchSaved", isDirectory: true)
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         load()
-        resumeIncomplete()
     }
 
     /// Attachments still missing (the app was suspended or killed while saving):
-    /// download them again on the next launch, one post at a time (the Watch link is
-    /// shared with the feed), unless they already failed for good.
-    private func resumeIncomplete() {
+    /// download them again when the app comes on screen (never in a background launch),
+    /// one post at a time (the Watch link is shared with the feed), unless they already
+    /// failed for good.
+    func resumeIncomplete() {
+        guard !resuming else { return }
         let pending = items.filter { (isIncomplete($0) || needsPoster($0)) && !isGivenUp($0) }
         guard !pending.isEmpty else { return }
+        resuming = true
         Task {
+            defer { resuming = false }
             for post in pending where isSaved(post.id) { await downloadNow(post) }
         }
     }

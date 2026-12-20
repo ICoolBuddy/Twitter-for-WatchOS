@@ -13,12 +13,17 @@ struct FeedComplicationView: View {
     let item: ComplicationItem?
     let signedOut: Bool
     let family: WidgetFamily
+    /// When this is on the face: timelines are drawn ahead of time.
+    var now = Date()
 
-    var body: some View {
+    /// Always On can hide it (Settings > Display & Brightness on the Watch).
+    var body: some View { content.privacySensitive() }
+
+    @ViewBuilder private var content: some View {
         switch family {
         case .accessoryRectangular:
             VStack(alignment: .leading, spacing: 0) {
-                ComplicationHeader(title: item?.title ?? title, symbol: symbol, date: item?.date)
+                ComplicationHeader(title: item?.title ?? title, symbol: symbol, time: ComplicationTime.text(item?.date, now: now))
                 Text(line).font(.system(size: 14)).lineLimit(2)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -45,11 +50,13 @@ struct NotificationsComplicationView: View {
     let snapshot: ComplicationSnapshot
     let family: WidgetFamily
 
-    var body: some View {
+    var body: some View { content.privacySensitive() }
+
+    @ViewBuilder private var content: some View {
         switch family {
         case .accessoryRectangular:
             VStack(alignment: .leading, spacing: 0) {
-                ComplicationHeader(title: header, symbol: symbol, date: nil)
+                ComplicationHeader(title: header, symbol: symbol, time: nil)
                 if notes.isEmpty {
                     Text(empty).font(.system(size: 14)).lineLimit(2)
                 } else {
@@ -87,23 +94,39 @@ struct NotificationsComplicationView: View {
     }
     private var empty: String {
         if snapshot.isSignedOut { return "Log in on your iPhone" }
-        return off ? "Checks are off in Settings." : "You're all caught up."
+        if off { return "Checks are off in Settings." }
+        // The count and the list arrive separately: never "caught up" under "3 new".
+        return snapshot.unread > 0 ? "Tap to see them." : "You're all caught up."
+    }
+}
+
+/// The post's own time, or its day once that is over, so an old one does not pass for new.
+enum ComplicationTime {
+    static func text(_ date: Date?, now: Date) -> String? {
+        guard let date, date > .distantPast else { return nil }
+        return Calendar.current.isDate(date, inSameDayAs: now)
+            ? date.formatted(date: .omitted, time: .shortened)
+            : date.formatted(.dateTime.day().month(.abbreviated))
+    }
+    /// Midnight, when "14:32" has to become a day.
+    static func nextDay(after date: Date) -> Date {
+        let calendar = Calendar.current
+        return calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: date)) ?? date.addingTimeInterval(86_400)
     }
 }
 
 private struct ComplicationHeader: View {
     let title: String
     let symbol: String
-    let date: Date?
+    let time: String?
 
     var body: some View {
         HStack(spacing: 4) {
             Image(systemName: symbol).font(.system(size: 12, weight: .semibold))
             Text(title).font(.system(size: 15, weight: .semibold)).lineLimit(1)
-            if let date {
+            if let time {
                 Spacer(minLength: 2)
-                // The post's own time, so an old one does not pass for a new one.
-                Text(date, style: .time).font(.system(size: 12)).foregroundStyle(.secondary)
+                Text(time).font(.system(size: 12)).foregroundStyle(.secondary)
                     .lineLimit(1).layoutPriority(1)
             }
         }

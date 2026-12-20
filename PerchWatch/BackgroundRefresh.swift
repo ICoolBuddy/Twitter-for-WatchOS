@@ -24,7 +24,8 @@ enum BackgroundRefresh {
     /// Ask watchOS to wake us again after `interval`.
     @MainActor
     static func schedule() {
-        guard isNeeded else { return }
+        // Logged out (the face says so): nothing to fetch. Logging in asks again.
+        guard isNeeded, AppGroup.loadSnapshot()?.isSignedOut != true else { return }
         WKApplication.shared().scheduleBackgroundRefresh(
             withPreferredDate: Date().addingTimeInterval(interval),
             userInfo: nil
@@ -41,20 +42,37 @@ enum BackgroundRefresh {
     /// still reschedule.
     @MainActor
     static func handle() async {
+        expired = false
         // First, not last: a run that is cut short (or killed) must not be the last one.
         schedule()
         // A wake-up asked for before the settings were switched off: not even a log in.
-        guard isNeeded else { return }
+        guard isNeeded, !ProcessInfo.processInfo.isLowPowerModeEnabled else { return }
         let app = AppModel.shared
         // A background launch may run before AppModel's first `reloadState()`
         // Task has finished, so make sure the session/account state is loaded.
-        await app.reloadState()
-        guard app.canBrowse, !ProcessInfo.processInfo.isLowPowerModeEnabled else { return }
+        await app.reloadState(loadsViewer: false)
+        // Time can be called while the session is still being read.
+        guard app.canBrowse, !expired else { return }
         await withTimeBudget { await refresh() }
     }
 
     @MainActor
     private static func refresh() async {
+        // One update of the face for everything this run finds, not one per answer.
+        ComplicationPublisher.isPaused = true
+        let warm = await fetch()
+        ComplicationPublisher.isPaused = false
+        // Offline, this still follows the last cached posts.
+        await ComplicationPublisher.publish()
+        guard !Task.isCancelled, !warm.isEmpty, PerchSettings.isOn(PerchSettings.preload) else { return }
+        // Last, with whatever is left of the budget: the images the feed opens on.
+        let images = ImageLoader.shared.prefetchFeed(Array(warm.prefix(8)))
+        await withTaskCancellationHandler { await images.value } onCancel: { images.cancel() }
+    }
+
+    /// The feeds and the notifications; returns the posts of the feed the app opens on.
+    @MainActor
+    private static func fetch() async -> [XTweet] {
         let app = AppModel.shared
         let faces = await ComplicationPublisher.installedKinds()
         var warm: [XTweet] = []
@@ -70,29 +88,25 @@ enum BackgroundRefresh {
                 guard let tweets = await fetchFeed(kind), !Task.isCancelled else { continue }
                 if kind == open { warm = tweets }
             }
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled else { return warm }
         }
 
         if PerchSettings.isOn(PerchSettings.checkNotifications) {
             let before = app.badge.notifications
             await app.refreshBadge(force: true)
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled else { return warm }
             await UnreadAlerts.update(unread: app.badge.notifications)
             // The list itself only when a face shows it and the count says it changed. This
             // marks nothing as seen on X.
+            let account = app.activeAccountId
             if faces.contains(ComplicationKind.notifications),
                app.badge.notifications != before || !ComplicationPublisher.hasNotes,
-               let page = try? await app.client.notifications(.all, cursor: nil) {
+               let page = try? await app.client.notifications(.all, cursor: nil),
+               app.activeAccountId == account {     // the iPhone can switch it meanwhile
                 ComplicationPublisher.notificationsLoaded(page.notifications, publish: false)
             }
-            guard !Task.isCancelled else { return }
         }
-        // Offline, this still follows the last cached posts.
-        await ComplicationPublisher.publish()
-        guard !Task.isCancelled, !warm.isEmpty, PerchSettings.isOn(PerchSettings.preload) else { return }
-        // Last, with whatever is left of the budget: the images the feed opens on.
-        let images = ImageLoader.shared.prefetchFeed(Array(warm.prefix(8)))
-        await withTaskCancellationHandler { await images.value } onCancel: { images.cancel() }
+        return warm
     }
 
     /// One feed's first page into its offline cache; its posts, or nil when that failed.
@@ -136,7 +150,12 @@ enum BackgroundRefresh {
 
     /// The run in progress, so the system's expiration can stop it early.
     @MainActor private static var running: Task<Void, Never>?
-    @MainActor static func expire() { running?.cancel() }
+    /// Time was called for this wake-up: nothing new may start.
+    @MainActor private static var expired = false
+    @MainActor static func expire() {
+        expired = true
+        running?.cancel()
+    }
 }
 
 /// Runs its action on the first `fire()` only.
@@ -159,14 +178,18 @@ final class Once {
 enum ComplicationPublisher {
     private static var subscription: AnyCancellable?
     private static var lastPublished: ComplicationSnapshot?
+    /// Set while a background run collects its answers; it publishes once at the end.
+    static var isPaused = false
 
     static func start() {
         let app = AppModel.shared
+        // What the face shows now. Without it every background launch reloaded all four.
+        lastPublished = AppGroup.loadSnapshot()
         subscription = app.$badge.map(\.notifications).removeDuplicates()
             .combineLatest(app.$isLoggedIn.removeDuplicates(), app.$stateLoaded.removeDuplicates(),
                            app.$activeAccountId.removeDuplicates())
             .filter { $0.2 }                       // not before the stored session is read
-            .sink { _ in Task { await publish() } }
+            .sink { _ in Task { if !isPaused { await publish() } } }
     }
 
     /// A feed on screen got newer posts: the face follows (reloads asked for by an app in
@@ -225,7 +248,7 @@ enum ComplicationPublisher {
             guard mine == token else { return }
             let newest = (storedKind == .forYou ? forYou : following).first
             snapshot = ComplicationSnapshot(unread: app.badge.notifications, author: newest?.title,
-                                            text: newest?.text, updated: Date())
+                                            text: newest?.text, updated: newest?.date ?? .distantPast)
             snapshot.forYou = forYou
             snapshot.following = following
             snapshot.notes = currentNotes()
@@ -240,11 +263,14 @@ enum ComplicationPublisher {
         func reload(_ kind: String, _ changed: Bool) {
             if everything || changed { WidgetCenter.shared.reloadTimelines(ofKind: kind) }
         }
-        reload(ComplicationKind.overview, old?.unread != snapshot.unread || old?.author != snapshot.author || old?.text != snapshot.text)
+        reload(ComplicationKind.overview, old?.unread != snapshot.unread || old?.author != snapshot.author || old?.text != snapshot.text
+               || old?.updated != snapshot.updated || old?.checksOff != snapshot.checksOff)
         reload(ComplicationKind.forYou, old?.forYou != snapshot.forYou)
         reload(ComplicationKind.following, old?.following != snapshot.following)
         reload(ComplicationKind.notifications, old?.unread != snapshot.unread || old?.notes != snapshot.notes
                || old?.checksOff != snapshot.checksOff)
+        // Logged in again, perhaps by the iPhone with this app closed: the checks resume.
+        if old?.isSignedOut == true, !snapshot.isSignedOut { BackgroundRefresh.schedule() }
     }
 
     private static func posts(_ scope: TimelineCacheScope) async -> [ComplicationItem] {

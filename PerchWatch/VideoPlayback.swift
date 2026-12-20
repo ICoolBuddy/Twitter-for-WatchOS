@@ -2,6 +2,7 @@ import Foundation
 import AVFoundation
 import MediaPlayer
 import Combine
+import WatchKit
 import XKit
 
 /// Playback for a post's video on the Watch.
@@ -314,7 +315,10 @@ final class VideoPlayback: ObservableObject {
             while !Task.isCancelled {
                 // 4 Hz only while the clock moves: a paused or ended page has nothing
                 // to report, and every @Published write re-renders the page.
-                let interval: UInt64 = (self?.isPlaying ?? false) || (self?.loading ?? false) ? 250_000_000 : 1_000_000_000
+                // Wrist down with the sound going on: only Now Playing needs to know.
+                let moving = (self?.isPlaying ?? false) || (self?.loading ?? false)
+                let visible = WKApplication.shared().applicationState != .background
+                let interval: UInt64 = moving && visible ? 250_000_000 : 1_000_000_000
                 try? await Task.sleep(nanoseconds: interval)
                 guard let self, !Task.isCancelled else { return }
                 self.tick()
