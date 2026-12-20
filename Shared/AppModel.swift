@@ -119,6 +119,11 @@ final class AppModel: ObservableObject {
         if hasDebugSession { return }
         #endif
         let newAccounts = await store.accounts
+        // Removed here or on the iPhone: nothing it cached may be read again.
+        for gone in Set(accounts.map(\.id)).subtracting(newAccounts.map(\.id)) {
+            TimelineDiskCache.clear(account: gone)
+            onAccountRemoved?(gone)
+        }
         if accounts != newAccounts { accounts = newAccounts }
         let newActive = await store.activeAccountId
         if activeAccountId != newActive {
@@ -192,6 +197,8 @@ final class AppModel: ObservableObject {
         // Re-entering an account that is already stored must not delete the working
         // one when the new cookies are rejected (the old ones are restored).
         let previous = await store.accounts.first { $0.id == XAccount.id(for: creds) }
+        let activeBefore = await store.activeAccountId
+        let expiredBefore = await store.sessionExpired ? await store.credentials?.authToken : nil
         let id = await store.upsertAccount(creds, user: previous?.user)
         rebuildClient()
         await reloadState()                  // starts the profile fetch (unless cached)
@@ -215,6 +222,10 @@ final class AppModel: ObservableObject {
             } else {
                 await store.removeAccount(id)
             }
+            // Everything as it was: the account in use, and whether X had signed it out.
+            if let activeBefore { await store.setActiveAccount(activeBefore) }
+            if let expiredBefore { await store.markSessionExpired(forAuthToken: expiredBefore) }
+            rebuildClient()
             await reloadState()
             return .rejected
         }
@@ -244,11 +255,23 @@ final class AppModel: ObservableObject {
         }
     }
 
-    /// Asks X about a login it could not confirm earlier ("not confirmed yet").
+    /// Asks X about a login it could not confirm earlier ("not confirmed yet"), and on the
+    /// iPhone whether a confirmed one still works: no screen there talks to X, so a session
+    /// that X had ended read "Your Watch is ready" right after the Watch said to come here.
+    /// A refusal arrives as `.sessionExpired` from the store.
     func recheckViewer() {
-        guard canBrowse, viewer == nil, !sessionExpired else { return }
-        startViewerLoad()
+        guard canBrowse, !sessionExpired else { return }
+        guard viewer != nil else { startViewerLoad(); return }
+        guard !probing, Date().timeIntervalSince(lastProbe) > 5 else { return }
+        probing = true
+        lastProbe = Date()
+        Task {
+            _ = await probeSession()
+            probing = false
+        }
     }
+    private var probing = false
+    private var lastProbe = Date.distantPast
 
     /// Switches the device-local active account. The other device keeps its own.
     /// Which timeline it opens on is the UI's decision (the Watch menu picks For You).
@@ -265,9 +288,7 @@ final class AppModel: ObservableObject {
     func removeAccount(_ id: String) async {
         let wasActive = activeAccountId == id
         await store.removeAccount(id)
-        TimelineDiskCache.clear(account: id)
         posts.dropQueue(accountId: id)
-        onAccountRemoved?(id)
         if wasActive {
             badge = XBadgeCounts(notifications: 0, dms: 0)
             lastBadgeFetch = .distantPast

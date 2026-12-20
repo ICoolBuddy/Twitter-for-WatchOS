@@ -130,6 +130,7 @@ struct ProfileContent: View {
     @State private var user: XUser?
     @State private var error: XError?
     @State private var loadingProfile = false
+    @State private var loadNumber = 0
     @State private var started = false
     @State private var configuredFor: String?
     @State private var following = false
@@ -310,13 +311,18 @@ struct ProfileContent: View {
     }
 
     private func loadProfile() async {
-        guard !loadingProfile else { return }
+        // The newest load wins: after an account switch the old one may still be waiting
+        // for an answer, and must neither block the new one nor write over it.
+        loadNumber += 1
+        let mine = loadNumber
+        func isStale() -> Bool { mine != loadNumber || Task.isCancelled }
         loadingProfile = true
         error = nil
-        defer { loadingProfile = false }
+        defer { if mine == loadNumber { loadingProfile = false } }
         let epoch = followEpoch
         var cachedUser = await OfflineCache.user(id: target.lookupId)
         if cachedUser == nil { cachedUser = await OfflineCache.user(screenName: target.lookupScreenName) }
+        guard !isStale() else { return }
         if let cached = cachedUser, user == nil || user == target.user {
             apply(cached, epoch: epoch)
             configurePosts(cached.id)
@@ -332,6 +338,7 @@ struct ProfileContent: View {
             } else {
                 fresh = nil
             }
+            guard !isStale() else { return }
             if let fresh {
                 apply(fresh, epoch: epoch)
                 OfflineCache.save(fresh)
@@ -343,6 +350,7 @@ struct ProfileContent: View {
                 self.error = .network("No profile to load")
             }
         } catch {
+            guard !isStale() else { return }
             // A cached profile + cached posts still make the page usable.
             if user == nil { self.error = XError.from(error) }
             if let u = user {
@@ -393,23 +401,26 @@ struct ProfileContent: View {
         following = newValue
         followers = max(0, followers + (newValue ? 1 : -1))
         followBusy = true
+        let account = app.activeAccountId
         Task {
+            defer { followBusy = false }
             do {
                 try await app.client.setFollowing(newValue, userId: u.id)
+                guard account == app.activeAccountId else { return }
                 self.error = nil        // an earlier failure is no longer true
-                var saved = u           // reopening shows the new state, also offline
+                var saved = user ?? u   // reopening shows the new state, also offline
                 saved.following = newValue
                 saved.followersCount = followers
                 user = saved
                 OfflineCache.save(saved)
                 Haptics.click()
             } catch {
+                guard account == app.activeAccountId else { return }
                 following = !newValue
                 followers = max(0, followers + (newValue ? -1 : 1))
                 self.error = XError.from(error)
                 Haptics.failure()
             }
-            followBusy = false
         }
     }
 }

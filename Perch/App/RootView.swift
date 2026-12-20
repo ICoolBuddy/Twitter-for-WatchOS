@@ -35,6 +35,8 @@ struct RootView: View {
         .animation(.easeInOut(duration: 0.25), value: app.accounts.isEmpty)
         .tint(Theme.accent)
         .overlay(alignment: .top) { ToastView(text: toasts.current) }
+        // A cold start gets to "active" before the accounts are read.
+        .task(id: app.stateLoaded) { if app.stateLoaded { app.recheckViewer() } }
         .sheet(item: $sheet) { sheet in
             switch sheet {
             case .login: LoginSheet { creds in await app.login(creds).message }

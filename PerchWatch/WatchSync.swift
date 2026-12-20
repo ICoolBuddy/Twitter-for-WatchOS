@@ -131,9 +131,13 @@ final class WatchSync: NSObject, ObservableObject, SyncChannel {
         receive(s.receivedApplicationContext)
     }
 
+    /// Logged out before the link was up: told to the iPhone as soon as it is.
+    private var logoutWaiting = false
+
     func sendLogout() {
         let s = WCSession.default
-        guard s.activationState == .activated else { return }
+        guard s.activationState == .activated else { logoutWaiting = true; return }
+        logoutWaiting = false
         let dict = SyncPayload(command: .logout).dictionary()
         if s.isReachable { s.sendMessage(dict, replyHandler: nil, errorHandler: nil) }
         s.transferUserInfo(dict)
@@ -172,7 +176,11 @@ final class WatchSync: NSObject, ObservableObject, SyncChannel {
             // Queued deliveries can arrive out of order and the phone re-delivers the
             // context it already has: only a strictly newer payload may proceed.
             if let s = scheduled, s.origin == origin, seq <= s.seq { return }
-            if let a = applied, a.origin == origin, seq <= a.seq { return }
+            if let a = applied, a.origin == origin, seq <= a.seq {
+                // What every launch is handed again: up to date, not "Waiting for iPhone".
+                if status == .waiting { status = .received(p.sentAt, p.command) }
+                return
+            }
             // Another installation (reinstall restarts `seq` at 1) is accepted, but only
             // when it is newer in time: a queued payload from the *previous* install must
             // not resurrect the account that was replaced.
@@ -253,7 +261,9 @@ extension WatchSync: WCSessionDelegate {
                 self.status = .unavailable("Inactive")
                 return
             }
-            if !box.value.isEmpty {
+            if self.logoutWaiting {
+                self.sendLogout()
+            } else if !box.value.isEmpty {
                 self.status = .waiting
                 self.receive(box.value)
             } else if await AppModel.shared.store.credentials == nil {

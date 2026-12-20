@@ -406,6 +406,8 @@ final class PhoneSync: NSObject, ObservableObject, SyncChannel {
             return
         }
         if message["request"] as? String == "sync" {
+            // The Watch also asks when X has signed it out: does this login still work?
+            AppModel.shared.recheckViewer()
             if message["wantConfig"] as? Bool == true { pendingWantConfig = true }
             // The Watch tells us what it already has; resend when we are ahead.
             if let raw = message["applied"] as? String, let applied = Self.parseIdentity(raw),

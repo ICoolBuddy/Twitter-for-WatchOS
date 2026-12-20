@@ -491,9 +491,12 @@ enum TimelineDiskCache {
         remove { $0.hasPrefix(TimelineCacheScope.homePrefix) || $0.hasPrefix(TimelineCacheScope.profilePrefix) }
     }
 
-    /// An account was removed: its home timelines.
+    /// An account was removed: its home timelines and the profiles it visited.
     static func clear(account: String) {
-        remove { $0.hasPrefix("\(TimelineCacheScope.homePrefix)\(account)-") }
+        remove {
+            $0.hasPrefix("\(TimelineCacheScope.homePrefix)\(account)-")
+                || $0.hasPrefix("\(TimelineCacheScope.profilePrefix)\(account)-")
+        }
     }
 
     private static func remove(where match: @escaping (String) -> Bool) {
