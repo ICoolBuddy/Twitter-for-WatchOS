@@ -646,9 +646,12 @@ final class CrownRoutingTests: XCTestCase {
                 // Which crown direction scrolls up is not ours to assume: the one that
                 // leaves the probe at (or above) the top is the refresh direction.
                 let before = self.read("feed.forYou")?.y ?? 0
-                self.rotate(clockwise: false, times: 10)
-                // Poll before the (slow) probe read: "Updated" is only up for 1.5 s.
-                poll()
+                // Two light turns make one refresh. Looked for after each pair: "Updated"
+                // is only up for 1.5 s, less than one turn takes here.
+                for _ in 0..<5 where !seen {
+                    self.rotate(clockwise: false, times: 2)
+                    poll()
+                }
                 let after = self.read("feed.forYou")?.y ?? 0
                 if after > before + 20 {
                     // That scrolled down: go back to the top and turn the other way.
