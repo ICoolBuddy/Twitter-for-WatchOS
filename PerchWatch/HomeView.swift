@@ -362,8 +362,10 @@ struct ScreenGlow: View {
 
     var body: some View {
         ZStack {
-            EdgeGlow(loading: glow.isOn)
+            // Under the light: the closed rim fades for a moment after the light has set off
+            // and dimmed its white head (measured: a quarter darker) when drawn over it.
             PullRim(pull: glow.pull)
+            EdgeGlow(loading: glow.isOn)
         }
     }
 }

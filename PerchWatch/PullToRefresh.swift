@@ -426,7 +426,7 @@ struct PullRim: View {
                 // The running light takes over from here (`EdgeGlow` starts at the bottom):
                 // gone before it moves on, or a white smear stays behind.
                 .opacity(pull.fired ? 0 : 1)
-                .animation(.easeOut(duration: 0.15), value: pull.fired)
+                .animation(pull.fired ? .easeOut(duration: 0.15).delay(0.1) : nil, value: pull.fired)
         }
     }
 }
