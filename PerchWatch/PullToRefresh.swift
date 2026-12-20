@@ -22,8 +22,15 @@ struct PullToRefresh: ViewModifier {
     var showsIndicator = true
     let action: () async -> Void
 
-    /// A full finger pull (points of overscroll).
-    static let threshold: CGFloat = 44
+    /// A full finger pull (points of overscroll). The rim follows the finger both ways.
+    static let threshold: CGFloat = 36
+    /// A closed rim opens again only when the finger or the crown is clearly back (a part of
+    /// the full pull): right at the threshold a tremble opened and closed it, with a tap each.
+    static let reopens: CGFloat = 0.85
+    /// The rubber band is back at rest within this time.
+    static let springTime: TimeInterval = 0.35
+    /// More than one crown turn can stretch the list (27 points): this is a finger.
+    static let onlyFinger: CGFloat = 40
     /// Crown rubber-band travel that counts as a full pull, added up over turns that
     /// began at the top. Half a turn stretches the list about 27 points (measured in
     /// the simulator), so this is one firm turn or two light ones.
@@ -42,6 +49,8 @@ struct PullToRefresh: ViewModifier {
     @State private var tracker = OverscrollTracker()
     @State private var pull = PullState()
     @Environment(\.loadingGlow) private var glow
+    /// A finger is dragging. A gesture state, so a drag the system takes over lets go too.
+    @GestureState private var dragging = false
     @State private var idleTask: Task<Void, Never>?
     @State private var decayTask: Task<Void, Never>?
 
@@ -63,40 +72,18 @@ struct PullToRefresh: ViewModifier {
             } action: { _, overscroll in
                 update(overscroll)
             }
-            .onScrollPhaseChange { _, phase in
-                #if DEBUG
-                PerchTrace.phase(phase)
-                #endif
-                // watchOS reports a finger and the crown with the same phases (traced:
-                // interacting, decelerating, animating, idle), so what counts is where
-                // the movement began, not what made it.
-                if phase == .interacting, !tracker.interacting {
-                    tracker.fromTop = !tracker.below && tracker.last >= -20
-                        && Date().timeIntervalSince(tracker.arrived) > Self.arrivalPause
-                }
-                tracker.interacting = phase == .interacting
-                // Do NOT zero the crown travel here: watchOS reports a crown turn as
-                // `.interacting` too, and this reset (once per turn) is why ten turns
-                // never added up (trace: 271 pt seen, counter stuck at 4).
-                // Released (finger up) while the rim was closed: a real pull.
-                if phase != .interacting, tracker.ready { fire() }
-                // Momentum is not a pull. A fast flick to the top rubber-bands tens of
-                // points while the finger is up; those frames used to count as crown
-                // travel and fired a refresh on their own.
-                tracker.decelerating = phase == .decelerating
-                if tracker.decelerating {
-                    tracker.ready = false
-                    if tracker.fromTop {
-                        // The band unwinding after a turn: the travel waits for the next
-                        // turn. Zeroing it here is why only one hard spin could refresh.
-                        pull.set(tracker.crown / Self.crownThreshold)
-                        scheduleCrownIdle()
-                    } else {
-                        tracker.crown = 0
-                        pull.reset()
-                    }
-                }
+            .onScrollPhaseChange { _, phase in phaseChanged(phase) }
+            // watchOS reports a finger and the crown with the same scroll phases, but only a
+            // finger drags. Simultaneous: the list and the pager get the drag as before.
+            .simultaneousGesture(DragGesture(minimumDistance: 4).updating($dragging) { _, state, _ in state = true })
+            .onChange(of: dragging) { _, on in
+                tracker.touching = on
+                if on { tracker.touched = Date(); tracker.touches += 1 }
+                if on, tracker.interacting { becomeFinger() }
             }
+            #if DEBUG
+            .task { await playPull() }
+            #endif
             .onChange(of: isRefreshing) { _, refreshing in
                 idleTask?.cancel()
                 // Keep `last`: zeroing it made the spring-back frames read as a new
@@ -112,6 +99,59 @@ struct PullToRefresh: ViewModifier {
             }
     }
 
+    /// What this drag added to the crown's travel does not count: a finger goes by where it is.
+    private func becomeFinger() {
+        guard !tracker.finger else { return }
+        tracker.finger = true
+        tracker.crown = 0
+        idleTask?.cancel()
+    }
+
+    private func phaseChanged(_ phase: ScrollPhase) {
+        #if DEBUG
+        PerchTrace.phase(phase)
+        #endif
+        // What counts for the crown is where the movement began.
+        if phase == .interacting, !tracker.interacting {
+            tracker.fromTop = !tracker.below && tracker.last >= -20
+                && Date().timeIntervalSince(tracker.arrived) > Self.arrivalPause
+            tracker.finger = false
+            // The drag may be noticed a moment before the list moves.
+            if tracker.touching || Date().timeIntervalSince(tracker.touched) < 0.3 { becomeFinger() }
+        }
+        if phase == .interacting, !tracker.interacting { tracker.peak = tracker.crown; tracker.sprung = nil }
+        if phase != .interacting, tracker.interacting, !tracker.finger, tracker.crown < tracker.peak,
+           tracker.last > -4, let sprung = tracker.sprung,
+           sprung.timeIntervalSince(tracker.peakAt) < Self.springTime {
+            // Too quick for a hand and it stopped at the top: that was the band springing back
+            // inside the turn (never seen in the simulator), not a turn back.
+            tracker.crown = tracker.peak
+            tracker.ready = tracker.crown >= Self.crownThreshold
+        }
+        tracker.interacting = phase == .interacting
+        // Do NOT zero the crown travel here: watchOS reports a crown turn as
+        // `.interacting` too, and this reset (once per turn) is why ten turns
+        // never added up (trace: 271 pt seen, counter stuck at 4).
+        // Released (finger up) while the rim was closed: a real pull.
+        if phase != .interacting, tracker.ready { fire() }
+        // Momentum is not a pull. A fast flick to the top rubber-bands tens of
+        // points while the finger is up; those frames used to count as crown
+        // travel and fired a refresh on their own.
+        tracker.decelerating = phase == .decelerating
+        if tracker.decelerating {
+            tracker.ready = false
+            if tracker.fromTop, !tracker.finger {
+                // The band unwinding after a turn: the travel waits for the next
+                // turn. Zeroing it here is why only one hard spin could refresh.
+                pull.set(tracker.crown / Self.crownThreshold)
+                scheduleCrownIdle()
+            } else {
+                tracker.crown = 0
+                pull.reset()
+            }
+        }
+    }
+
     private func update(_ overscroll: CGFloat) {
         let t = tracker
         // The band dips a little below the top as it unwinds: only a real scroll into the
@@ -125,7 +165,7 @@ struct PullToRefresh: ViewModifier {
         if t.interacting { PerchTrace.iaFrames += 1 }
         if isRefreshing { PerchTrace.rFrames += 1 }
         PerchTrace.refresh = String(
-            format: "ph%@ n%d mo%.1f o%.1f l%.1f c%.1f mx%.1f ia%d f%d r%d fires%d acc%d iaf%d rf%d ff%d z%d",
+            format: "ph%@ n%d mo%.1f o%.1f l%.1f c%.1f mx%.1f ia%d f%d r%d fires%d acc%d iaf%d rf%d ff%d z%d fg%d dg%d",
                                     PerchTrace.phases, PerchTrace.updates, Double(PerchTrace.maxOverscroll),
                                     Double(overscroll), Double(t.last),
                                     Double(t.crown),
@@ -133,7 +173,8 @@ struct PullToRefresh: ViewModifier {
                                     t.interacting ? 1 : 0, t.fired ? 1 : 0,
                                     isRefreshing ? 1 : 0, PerchTrace.fires,
                                     PerchTrace.acc, PerchTrace.iaFrames, PerchTrace.rFrames,
-                                    PerchTrace.firedFrames, PerchTrace.zeroed)
+                                    PerchTrace.firedFrames, PerchTrace.zeroed,
+                                    t.finger ? 1 : 0, t.touches)
         #endif
         // A refresh started: the list springs back, and those frames must not
         // bring the arrow back, or it would sit there until the next scroll.
@@ -150,6 +191,15 @@ struct PullToRefresh: ViewModifier {
             t.last = overscroll
             return
         }
+        if t.interacting, overscroll > Self.onlyFinger { becomeFinger() }
+        if t.interacting, t.finger {
+            t.last = overscroll
+            guard !isRefreshing else { return }
+            let progress = max(0, overscroll) / Self.threshold
+            if progress >= 1 { setReady(true) } else if progress < Self.reopens { setReady(false) }
+            pull.set(t.ready ? 1 : progress)
+            return
+        }
         if overscroll > 0 {
             // Every point of a movement that began at the top adds up, across crown turns.
             // A frame with no phase at all counts only when it is small: tens of points
@@ -157,6 +207,9 @@ struct PullToRefresh: ViewModifier {
             let delta = overscroll - t.last
             if delta > 0, !isRefreshing, t.interacting ? t.fromTop : delta <= 8 {
                 t.crown = min(Self.crownThreshold, t.crown + delta)
+                t.peak = t.crown
+                t.peakAt = Date()
+                t.sprung = nil
                 scheduleCrownDecay()
                 #if DEBUG
                 PerchTrace.acc += 1
@@ -166,6 +219,13 @@ struct PullToRefresh: ViewModifier {
             // Clearly scrolled down the feed (half a viewport), not the crown band's
             // own undershoot: the top turns keep adding up across a slow crown.
             t.crown = 0
+        }
+        // Turned back: the travel goes down again, also past the top. Only during a turn: the
+        // band springing back comes after it (measured: while the crown turned up, every
+        // frame went up) and must not cost anything.
+        if t.interacting, overscroll < t.last, t.crown > 0, !isRefreshing {
+            t.crown = max(0, t.crown + overscroll - t.last)
+            if overscroll <= 2, t.sprung == nil { t.sprung = Date() }
         }
         t.last = overscroll
         guard !isRefreshing else { return }
@@ -177,19 +237,13 @@ struct PullToRefresh: ViewModifier {
             return
         }
 
-        let finger = max(0, overscroll) / Self.threshold
-        let crown = t.crown / Self.crownThreshold
-        let progress = min(1, max(finger, crown))
-        pull.set(progress)
-        if progress >= 1 {
-            setReady(true)
-            // Finger down: wait for the release (it can still be pushed back).
-            // Crown: nothing to release, refresh as soon as the rubber band has
-            // unwound (the turn is over), even if watchOS calls it "interacting".
-            if !t.interacting || overscroll <= 2 { fire() }
-        } else if t.interacting, finger < 0.7, crown < 1 {
-            // Pushed back up before letting go: no refresh (the arrow turns back).
-            setReady(false)
+        // The crown (or a finger in its first few points): the travel adds up over turns. The
+        // refresh starts when the turn ends (`phaseChanged`); until then it can be turned back.
+        let progress = min(1, t.crown / Self.crownThreshold)
+        if progress >= 1 { setReady(true) } else if progress < Self.reopens { setReady(false) }
+        pull.set(t.ready ? 1 : progress)
+        if t.ready {
+            if !t.interacting { fire() }
         } else {
             scheduleCrownIdle()
         }
@@ -229,6 +283,46 @@ struct PullToRefresh: ViewModifier {
             }
         }
     }
+
+    #if DEBUG
+    /// UI tests can only drag in one straight line and turn the crown one way per turn:
+    /// `-PerchPullDemo release|cancel` plays a finger that goes up and down on a pushed list
+    /// and lets go past or before the end, `crown|crownback` the same with two crown turns.
+    private func playPull() async {
+        guard showsIndicator, let how = UserDefaults.standard.string(forKey: "PerchPullDemo") else { return }
+        try? await Task.sleep(for: .seconds(3))
+        guard !Task.isCancelled else { return }
+        func move(_ stops: [CGFloat], steps: Int = 27) async {
+            for (from, to) in zip(stops, stops.dropFirst()) {
+                for step in 1...steps {
+                    let t = CGFloat(step) / CGFloat(steps)
+                    update(from + (to - from) * (0.5 - 0.5 * cos(t * .pi)))
+                    try? await Task.sleep(for: .milliseconds(16))
+                }
+            }
+        }
+        if how.hasPrefix("crown") {
+            phaseChanged(.interacting)
+            await move([0, 20, 5, 26])
+            phaseChanged(.decelerating)
+            await move([26, 0], steps: 12)
+            phaseChanged(.idle)
+            try? await Task.sleep(for: .milliseconds(400))
+            phaseChanged(.interacting)
+            await move(how == "crown" ? [0, 16, 6, 20] : [0, 16, -40])
+            phaseChanged(.decelerating)
+            phaseChanged(.idle)
+            return
+        }
+        tracker.touching = true
+        phaseChanged(.interacting)
+        await move([0, 28, 8, 34, 4, 40, 33, 40, 14, how == "cancel" ? 22 : 42])
+        tracker.touching = false
+        phaseChanged(.decelerating)
+        update(0)
+        phaseChanged(.idle)
+    }
+    #endif
 
     private func setReady(_ ready: Bool) {
         guard tracker.ready != ready else { return }
@@ -277,7 +371,7 @@ final class RimPull: ObservableObject {
         let value = min(1, max(0, value))
         guard !fired, owner == id || value > 0.02 else { return }
         owner = id
-        if abs(value - progress) > 0.01 || (value == 1 && progress != 1) { progress = value }
+        if abs(value - progress) > 0.004 || (value == 0 && progress != 0) || (value == 1 && progress != 1) { progress = value }
     }
 
     func cancel(by id: UUID) {
@@ -315,8 +409,11 @@ struct PullRim: View {
             half(color).scaleEffect(x: -1)
         }
         // Given up: it runs back up to the top and fades on the way.
-        .opacity(pull.progress == 0 ? 0 : 0.55 + 0.45 * pull.progress)
-        .animation(pull.fired ? nil : .easeOut(duration: pull.progress == 0 ? 0.25 : 0.14), value: pull.progress)
+        .opacity(min(1, pull.progress * 5) * (0.55 + 0.45 * pull.progress))
+        // A spring keeps its speed when the target moves: a finger going up and down bends
+        // the motion, where a fixed-length animation started again on every frame.
+        .animation(pull.fired ? nil : .interactiveSpring(response: pull.progress == 0 ? 0.3 : 0.16, dampingFraction: 1),
+                   value: pull.progress)
         .opacity(pull.fired ? 0 : 1)
         .animation(.easeOut(duration: 0.35), value: pull.fired)
         .ignoresSafeArea()
@@ -435,8 +532,18 @@ private final class OverscrollTracker {
     var crown: CGFloat = 0
     /// Past the threshold: the release (phase leaving `.interacting`) refreshes.
     var ready = false
-    /// A finger is on the scroll view.
+    /// The list is being moved, by a finger or the crown.
     var interacting = false
+    /// This movement is a finger's.
+    var finger = false
+    /// The most travel of this turn, when it was reached, and when the band was back at rest.
+    var peak: CGFloat = 0
+    var peakAt = Date.distantPast
+    var sprung: Date?
+    /// The drag gesture is on, when it last began, and how often it did (for the tests).
+    var touching = false
+    var touched = Date.distantPast
+    var touches = 0
     /// A refresh was fired from this pull: ignore the spring-back frames.
     var fired = false
     /// The list is coasting after a finger release (momentum). Never a pull.

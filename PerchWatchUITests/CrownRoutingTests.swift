@@ -1071,6 +1071,25 @@ final class CrownRoutingTests: XCTestCase {
         }
     }
 
+    /// S38: a finger, then the crown, that goes up and down: ended before the rim is closed
+    /// -> nothing, with it closed -> one refresh.
+    func test68_S38_fingerUpAndDown() {
+        guard Self.selected("S38") else { return }
+        for (i, how) in ["cancel", "release", "crownback", "crown"].enumerated() {
+            launch(extra: ["-PerchPullDemo", how, "-PerchFixtureDelay", "2"])
+            guard tap("chrome.menuToggle", attempts: 1), tap("menu.notifications") else {
+                report("S38", i + 1, "BLOCKED", note: "Notifications did not open"); continue
+            }
+            Thread.sleep(forTimeInterval: 14)
+            let raw = read("notifications")?.raw ?? "-"
+            let ok = raw.contains(["cancel", "crownback"].contains(how) ? "fires0" : "fires1")
+            report("S38", i + 1, ok ? "MOVED" : "BLOCKED", note: "\(ok ? "" : "BUG ")\(how): \(raw.prefix(300))")
+            XCTAssertTrue(ok)
+            app.terminate()
+        }
+        XCTFail("S38 keeps its recording")
+    }
+
     /// SHOT8: the loading light, on Notifications (its title is the widest). The last line
     /// fails on purpose: Xcode keeps the screen recording of failed tests only.
     func test67_loadingShots() {
