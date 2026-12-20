@@ -1,185 +1,300 @@
 import SwiftUI
 import XKit
 
-/// Switch, add, remove one, log out everywhere. Every destructive action names what
-/// is lost on both devices before it runs.
+/// The whole app once somebody is logged in: how the Watch is doing, the accounts, and
+/// three pages for the rare questions.
 struct AccountsScreen: View {
     @EnvironmentObject private var app: AppModel
-    @EnvironmentObject private var router: AppRouter
-    @State private var confirmLogout = false
-    @State private var removeCandidate: XAccount?
-    @State private var showPaste = false
+    @EnvironmentObject private var sync: PhoneSync
+    @State private var removing: XAccount?
+    @State private var sheet: Sheet?
+    @State private var working = false
+    @State private var path: [Page] = []
+    /// Where the accounts' card really begins: the bird stands on it, whatever gap this
+    /// iOS version puts above a section.
+    @State private var card: CGRect?
+    @Environment(\.dynamicTypeSize) private var typeSize
+    private let birdSize: CGFloat = 132
 
-    private var removeDialogShown: Binding<Bool> {
-        Binding(get: { removeCandidate != nil },
-                set: { if !$0 { removeCandidate = nil } })
+    private enum Sheet: String, Identifiable {
+        case login, paste
+        var id: String { rawValue }
     }
+
+    enum Page: String, Hashable { case face, privacy, help, debug }
 
     var body: some View {
-        List {
-            if app.sessionExpired { expiredSection }
-            accountsSection
-            addSection
-            if let error = app.viewerError, !app.sessionExpired, !app.accounts.isEmpty {
+        NavigationStack(path: $path) {
+            List {
                 Section {
-                    ErrorState(error: error, compact: true) {
-                        await app.reloadState()
+                    header
+                        .listRowInsets(EdgeInsets())
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
+                }
+                // The bird's feet touch the list: no gap between the two.
+                .listSectionSpacing(0)
+
+                Section {
+                    ForEach(app.accounts) { account in
+                        let first = account.id == app.accounts.first?.id
+                        row(account)
+                            .listRowBackground(
+                                Color(.secondarySystemGroupedBackground)
+                                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: {
+                                        if first { card = $0 }
+                                    })
+                    }
+                    Menu {
+                        Button("Log in with X") { sheet = .login }
+                        Button("Paste cookies") { sheet = .paste }
+                    } label: {
+                        Text("Add account").frame(maxWidth: .infinity, alignment: .leading)
                     }
                 }
+                .listSectionSpacing(28)
+
+                Section {
+                    NavigationLink("Perch on your watch face", value: Page.face)
+                    NavigationLink("Where your login is kept", value: Page.privacy)
+                    NavigationLink("Something not working?", value: Page.help)
+                }
             }
-            logoutSection
+            .scrollContentBackground(.hidden)
+            .overlay {
+                GeometryReader { here in
+                    // Both in screen coordinates: the list reaches under the status bar,
+                    // this overlay does not.
+                    if let card {
+                        let origin = here.frame(in: .global).origin
+                        PerchedBird(mood: status.mood, size: birdSize)
+                            .offset(x: card.maxX - origin.x - birdSize - 14,
+                                    y: card.minY - origin.y - birdSize * PerchedBird.heightRatio + 1)
+                    }
+                }
+                .allowsHitTesting(false)
+            }
+            .background(Theme.sky.ignoresSafeArea())
+            // Nothing in it on this screen; it only pushed everything down.
+            .toolbarVisibility(.hidden, for: .navigationBar)
+            .navigationDestination(for: Page.self) { page in
+                switch page {
+                case .face: WatchFacePage()
+                case .privacy: PrivacyPage()
+                case .help: HelpPage()
+                case .debug: DiagnosticsScreen()
+                }
+            }
         }
-        .navigationTitle("Accounts")
-        .navigationBarTitleDisplayMode(.inline)
-        .confirmationDialog(
-            "Remove this account?",
-            isPresented: removeDialogShown,
-            titleVisibility: .visible,
-            presenting: removeCandidate
-        ) { account in
-            Button("Remove", role: .destructive) {
-                Task { await app.removeAccount(account.id) }
-            }
-            Button("Cancel", role: .cancel) {}
+        .onAppear {
+            sync.refreshLinkState()
+            #if DEBUG
+            if path.isEmpty, let page = PhoneDebug.startPage { path = page }
+            #endif
+        }
+        .confirmationDialog("Remove this account?",
+                            isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
+                            titleVisibility: .visible, presenting: removing) { account in
+            Button("Remove", role: .destructive) { Task { await app.removeAccount(account.id) } }
         } message: { account in
-            Text("\(accountLabel(account)) will be removed from this iPhone and your Watch. You'll need to log in again to add it back.")
+            Text("\(account.user.map { "@" + $0.screenName } ?? "It") goes from this iPhone and your Watch. On x.com nothing changes.")
         }
-        .sheet(isPresented: $showPaste) {
-            NavigationStack {
-                ManualLoginView { creds in await app.login(creds).message }
+        .sheet(item: $sheet) { sheet in
+            switch sheet {
+            case .login: LoginSheet { creds in await app.login(creds).message }
+            case .paste: NavigationStack { ManualLoginView { creds in await app.login(creds).message } }
             }
         }
     }
 
-    private var expiredSection: some View {
-        Section {
-            VStack(alignment: .leading, spacing: 10) {
-                Label("X ended this session", systemImage: "exclamationmark.triangle.fill")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(.orange)
-                Text("Log in again to keep reading on this iPhone and your Watch.")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                Button("Log in again") { router.sheet = .login }
-                    .buttonStyle(.borderedProminent)
-                    .tint(Theme.action)
+    // MARK: The sentence at the top
+
+    private var header: some View {
+        let status = self.status
+        return VStack(alignment: .leading, spacing: 0) {
+            VStack(alignment: .leading, spacing: 8) {
+                Text(status.title)
+                    .font(.largeTitle.weight(.bold))
+                    .accessibilityAddTraits(.isHeader)
+                Text(status.detail)
+                    .font(.body)
+                    .foregroundStyle(Color.primary.opacity(0.75))
+                if let action = status.action {
+                    Button(working ? "One moment…" : action) { run(status.kind) }
+                        .quietAction()
+                        .disabled(working)
+                        .padding(.top, 6)
+                }
             }
-            .padding(.vertical, 4)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            // Room for the bird, drawn over the list in `body`.
+            Color.clear.frame(height: birdSize * PerchedBird.heightRatio)
+        }
+        .padding(.top, 4)
+    }
+
+    private struct Status {
+        enum Kind { case relogin, problem(XError), resend, none }
+        var kind: Kind = .none
+        var title: String
+        var detail: String
+        var action: String?
+        var mood: BirdView.Mood = .happy
+    }
+
+    private var status: Status {
+        if app.sessionExpired {
+            return Status(kind: .relogin, title: "X signed you out", detail: "Log in again and your Watch follows.",
+                          action: "Log in again", mood: .puzzled)
+        }
+        if app.viewer == nil, let error = app.viewerError {
+            let words = FriendlyError(error)
+            return Status(kind: .problem(error), title: words.title, detail: words.message, action: words.action, mood: .puzzled)
+        }
+        switch sync.linkState {
+        case .upToDate:
+            return Status(title: "Your Watch is ready", detail: "It has your account. You can close this app.")
+        case .waiting:
+            return Status(kind: .resend, title: "Now open Perch on your Watch", detail: "It picks up your account by itself.",
+                          action: "Send it again")
+        case .appNotInstalled:
+            return Status(title: "Perch isn't on your Watch yet",
+                          detail: "Open the Watch app on this iPhone, scroll down to Perch and tap Install.", mood: .puzzled)
+        case .noWatch:
+            return Status(title: "No Apple Watch here", detail: "Pair one in the Watch app and Perch finds it.", mood: .asleep)
+        case .unsupported:
+            return Status(title: "No Apple Watch here", detail: "Perch needs an iPhone that is paired with one.", mood: .asleep)
         }
     }
 
-    private var accountsSection: some View {
-        Section {
-            ForEach(app.accounts) { account in
-                accountRow(account)
+    private func run(_ kind: Status.Kind) {
+        switch kind {
+        case .relogin: sheet = .login
+        case .resend: sync.syncNow()
+        case .none: break
+        case .problem(let error):
+            if case .relogin = error.recovery { sheet = .login; return }
+            working = true
+            Task {
+                defer { working = false }
+                switch error.recovery {
+                case .refreshEndpoints: try? await app.repairEndpoints()
+                case .refreshMaterial: try? await app.refreshMaterial()
+                default: break
+                }
+                await app.reloadState()
             }
-        } header: {
-            Text("Accounts")
-        } footer: {
-            Text("Tap an account to use it on this iPhone. Swipe left to remove it from this iPhone and your Watch.")
         }
     }
 
-    private func accountRow(_ account: XAccount) -> some View {
-        let isActive = account.id == app.activeAccountId
-        let user = account.user ?? (isActive ? app.viewer : nil)
+    // MARK: Accounts
+
+    private func row(_ account: XAccount) -> some View {
+        let active = account.id == app.activeAccountId
+        let user = account.user ?? (active ? app.viewer : nil)
         return Button {
-            guard !isActive else { return }
+            guard !active else { return }
             Task { await app.switchAccount(to: account.id) }
         } label: {
             HStack(spacing: 12) {
-                avatar(user)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(user?.name ?? "X account")
-                        .font(.headline)
-                        .lineLimit(1)
+                if let user {
+                    Avatar(user: user, size: 44)
+                } else {
+                    Circle().fill(Color(.tertiarySystemFill)).frame(width: 44, height: 44)
+                }
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(user?.name ?? "X account").font(.headline)
                     if let user {
-                        Text("@" + user.screenName)
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                    } else {
-                        Text("Profile not loaded yet")
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                    }
-                    if isActive && app.sessionExpired {
-                        Text("Signed out — log in again")
-                            .font(.caption)
-                            .foregroundStyle(.orange)
+                        Text("@" + user.screenName).font(.subheadline).foregroundStyle(.secondary)
                     }
                 }
+                .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
                 Spacer(minLength: 8)
-                if isActive {
-                    Image(systemName: app.sessionExpired
-                          ? "exclamationmark.circle.fill" : "checkmark.circle.fill")
-                        .foregroundStyle(app.sessionExpired ? Color.orange : Theme.accent)
-                        .accessibilityLabel(app.sessionExpired ? "Session expired" : "Current account")
+                // With one account there is nothing to tell apart.
+                if active, app.accounts.count > 1 {
+                    Image(systemName: "checkmark")
+                        .font(.body.weight(.semibold))
+                        .foregroundStyle(Theme.accent)
+                        .accessibilityLabel("In use")
                 }
             }
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-            Button(role: .destructive) {
-                removeCandidate = account
-            } label: {
-                Label("Remove", systemImage: "trash")
-            }
+            Button("Remove", role: .destructive) { removing = account }
+        }
+        .contextMenu {
+            Button("Remove", systemImage: "trash", role: .destructive) { removing = account }
         }
     }
+}
 
-    @ViewBuilder private func avatar(_ user: XUser?) -> some View {
-        if let user {
-            Avatar(user: user, size: Theme.avatar)
-        } else {
-            Image(systemName: "person.crop.circle.fill")
-                .font(.largeTitle)
-                .foregroundStyle(.secondary)
-                .frame(width: Theme.avatar, height: Theme.avatar)
-                .accessibilityHidden(true)
+// MARK: The rare questions
+
+private struct WatchFacePage: View {
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 18) {
+                Text("Hold your watch face, tap Edit, then swipe left until you reach the complications.")
+                Text("Tap the spot you want, find Perch in the list and choose one. Press the crown to save.")
+                Text("You can pick from:").font(.headline).padding(.top, 8)
+                choice("For You", "the newest posts X picked for you")
+                choice("Following", "the newest posts from people you follow")
+                choice("Notifications", "how many are new, and the latest ones")
+                choice("Perch", "the bird, with your unread count")
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(Theme.margin)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
+        .navigationTitle("Watch face")
+        .navigationBarTitleDisplayMode(.inline)
     }
 
-    private var addSection: some View {
-        Section {
-            Button {
-                router.sheet = .login
-            } label: {
-                Label("Add account", systemImage: "plus.circle.fill")
+    private func choice(_ name: String, _ what: String) -> some View {
+        Text("\(Text(name).fontWeight(.semibold)), \(what)")
+    }
+}
+
+private struct HelpPage: View {
+    @EnvironmentObject private var app: AppModel
+    @EnvironmentObject private var sync: PhoneSync
+    @EnvironmentObject private var toasts: ToastCenter
+    @State private var confirmReset = false
+    @State private var confirmLogout = false
+
+    var body: some View {
+        List {
+            Section {
+                Button("Send everything to the Watch again") { confirmReset = true }
+                    .confirmationDialog("Send everything again?", isPresented: $confirmReset, titleVisibility: .visible) {
+                        Button("Send again") {
+                            sync.resetSync()
+                            toasts.show("Sent. Open Perch on your Watch")
+                        }
+                    } message: {
+                        Text("Your Watch replaces its accounts with the ones on this iPhone.")
+                    }
+            } footer: {
+                Text("Helps when the Watch shows an old account or asks you to log in.")
             }
-            Button {
-                showPaste = true
-            } label: {
-                Label("Paste cookies instead", systemImage: "doc.on.clipboard")
+            Section {
+                Button("Log out everywhere", role: .destructive) { confirmLogout = true }
+                    .confirmationDialog("Log out everywhere?", isPresented: $confirmLogout, titleVisibility: .visible) {
+                        Button("Log out", role: .destructive) { Task { await app.logout() } }
+                    } message: {
+                        Text("Removes every account from this iPhone and your Watch. On x.com nothing changes.")
+                    }
+            }
+            Section {
+                NavigationLink("Debug", value: AccountsScreen.Page.debug)
+                LabeledContent("Version", value: InstallInfo.version)
+                if let notice = InstallInfo.expiryNotice { Text(notice).foregroundStyle(.orange) }
             }
         }
-    }
-
-    private var logoutSection: some View {
-        Section {
-            Button("Log out all accounts", role: .destructive) {
-                confirmLogout = true
-            }
-            .confirmationDialog(
-                "Log out of Perch on iPhone and Watch?",
-                isPresented: $confirmLogout,
-                titleVisibility: .visible
-            ) {
-                Button("Log out everywhere", role: .destructive) {
-                    Task { await app.logout() }
-                }
-                Button("Cancel", role: .cancel) {}
-            } message: {
-                Text("All accounts will be removed from this iPhone and your Watch, along with their cached posts. This does not end your sessions on x.com.")
-            }
-        } footer: {
-            Text("Logging out removes every account and its cached posts from this iPhone and your Watch. Your accounts on x.com are not changed.")
-        }
-    }
-
-    private func accountLabel(_ account: XAccount) -> String {
-        if let user = account.user { return "@" + user.screenName }
-        return "This account"
+        .navigationTitle("Something not working?")
+        .navigationBarTitleDisplayMode(.inline)
     }
 }

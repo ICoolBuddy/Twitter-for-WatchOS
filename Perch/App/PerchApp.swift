@@ -5,7 +5,6 @@ import XKit
 struct PerchApp: App {
     @StateObject private var app = AppModel.shared
     @StateObject private var sync = PhoneSync.shared
-    @StateObject private var router = AppRouter()
     @StateObject private var toasts = ToastCenter()
     @Environment(\.scenePhase) private var scenePhase
 
@@ -20,22 +19,40 @@ struct PerchApp: App {
         WindowGroup {
             RootView()
                 .environmentObject(app)
-                .environmentObject(app.posts)
                 .environmentObject(sync)
-                .environmentObject(router)
                 .environmentObject(toasts)
                 .onAppear { sync.start() }
         }
         .onChange(of: scenePhase) { _, phase in
             guard phase == .active else { return }
             Task {
-                await app.refreshBadge()
-                // Likes, reposts and bookmarks tapped while offline go out now.
+                sync.refreshLinkState()
+                // Likes tapped offline in an older version, which still had feeds, go out.
                 await app.posts.flush(client: app.client)
+                RetiredFeeds.cleanUp()
                 // A login X could not confirm at the time (no connection).
                 app.recheckViewer()
                 await app.refreshEndpointsIfStale()
             }
+        }
+    }
+}
+
+/// Up to 1.0.0 the iPhone app had feeds. What they left in the caches is never shown again.
+private enum RetiredFeeds {
+    private static let key = "perch.retiredFeedsCleaned"
+
+    static func cleanUp() {
+        guard !UserDefaults.standard.bool(forKey: key) else { return }
+        UserDefaults.standard.set(true, forKey: key)
+        TimelineDiskCache.clearAll()
+        ImageLoader.shared.purge()
+        guard let images = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first?
+            .appendingPathComponent("perch-img", isDirectory: true) else { return }
+        // The folder stays: `ImageLoader` writes into it without creating it again.
+        Task.detached(priority: .utility) {
+            let files = (try? FileManager.default.contentsOfDirectory(at: images, includingPropertiesForKeys: nil)) ?? []
+            for file in files { try? FileManager.default.removeItem(at: file) }
         }
     }
 }

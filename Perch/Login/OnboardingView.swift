@@ -1,166 +1,100 @@
 import SwiftUI
 import XKit
 
-/// Welcome screen shown while no account is stored: what Perch is for, the one way in,
-/// and the quiet details for anyone who wants them.
-struct OnboardingView: View {
+/// No account yet: what this is, in two lines, and the way in.
+struct WelcomeScreen: View {
     @EnvironmentObject private var app: AppModel
-    @EnvironmentObject private var router: AppRouter
-    @State private var showOtherWays = false
-    @State private var showPaste = false
-    @State private var showPrivacy = false
+    @State private var sheet: Sheet?
+
+    private enum Sheet: String, Identifiable {
+        case login, paste, privacy
+        var id: String { rawValue }
+    }
 
     var body: some View {
-        ZStack {
-            Theme.skyGradient.ignoresSafeArea()
+        GeometryReader { screen in
             ScrollView {
-                VStack(spacing: 24) {
-                    BirdView(mood: .happy)
-                        .frame(width: 170, height: 170)
-                        .padding(.top, 28)
-                    heading
-                    valueRows
-                    actions
+                VStack(alignment: .leading, spacing: 0) {
+                    Spacer(minLength: 40)
+                    PerchedBird(size: 210)
+                        .padding(.leading, 4)
+                    panel
                 }
-                .padding(.horizontal, 24)
-                .padding(.bottom, 32)
-                .frame(maxWidth: 560)
-                .frame(maxWidth: .infinity)
+                .frame(minHeight: screen.size.height)
             }
+            .scrollBounceBehavior(.basedOnSize)
         }
-        .sheet(isPresented: $showPrivacy) { PrivacyExplanationView() }
-        .sheet(isPresented: $showPaste) {
-            NavigationStack {
-                ManualLoginView { creds in await app.login(creds).message }
+        .background {
+            // The panel's colour goes on below the screen's edge, the sky above it.
+            VStack(spacing: 0) {
+                Theme.sky
+                Color(.systemBackground).frame(height: 120)
+            }
+            .ignoresSafeArea()
+        }
+        .sheet(item: $sheet) { sheet in
+            switch sheet {
+            case .login:
+                LoginSheet { creds in await app.login(creds).message }
+            case .paste:
+                NavigationStack { ManualLoginView { creds in await app.login(creds).message } }
+            case .privacy:
+                NavigationStack { PrivacyPage(isSheet: true) }
             }
         }
     }
 
-    private var heading: some View {
-        VStack(spacing: 10) {
-            Text("X on your wrist")
+    private var panel: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("X, on your Apple Watch")
                 .font(.largeTitle.weight(.bold))
-                .foregroundStyle(.white)
-                .multilineTextAlignment(.center)
-            Text("Perch puts your X timeline, notifications and posting on your Apple Watch, with this iPhone as the home base.")
-                .font(.body)
-                .foregroundStyle(.white.opacity(0.9))
-                .multilineTextAlignment(.center)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-    }
+                .accessibilityAddTraits(.isHeader)
+            Text("Log in here once. After that you only need the Watch.")
+                .font(.title3)
+                .foregroundStyle(.secondary)
 
-    private var valueRows: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            valueRow("message.fill", "Read your timeline and notifications on your Watch")
-            valueRow("square.and.pencil", "Post, reply, like and bookmark from your wrist")
-            valueRow("key.fill", "One login covers this iPhone and your Watch")
+            Button { sheet = .login } label: {
+                Text("Log in with X").font(.headline).frame(maxWidth: .infinity, minHeight: 34)
+            }
+            .mainAction()
+            .padding(.top, 20)
+
+            Button("Paste cookies instead") { sheet = .paste }
+                .frame(minHeight: 44)
+            Button("Where is my login kept?") { sheet = .privacy }
+                .frame(minHeight: 44)
         }
-        .padding(16)
+        .fixedSize(horizontal: false, vertical: true)
+        .padding(.horizontal, Theme.margin)
+        .padding(.top, 28)
+        .padding(.bottom, 12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(.white.opacity(0.14), in: RoundedRectangle(cornerRadius: Theme.cardCorner, style: .continuous))
-    }
-
-    private var actions: some View {
-        VStack(spacing: 16) {
-            Button {
-                router.sheet = .login
-            } label: {
-                Label("Log in with X", systemImage: "person.crop.circle.badge.plus")
-            }
-            .buttonStyle(.perchPrimaryOnSky)
-
-            otherWays
-            privacyLink
-        }
-    }
-
-    private var otherWays: some View {
-        VStack(spacing: 10) {
-            Button {
-                withAnimation(.snappy) { showOtherWays.toggle() }
-            } label: {
-                HStack(spacing: 6) {
-                    Text("Other ways to log in")
-                    Image(systemName: showOtherWays ? "chevron.up" : "chevron.down")
-                }
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(.white)
-                .frame(minHeight: 44)
-            }
-            if showOtherWays {
-                VStack(spacing: 10) {
-                    Text("If the x.com page doesn't work, you can paste a session copied from a browser on a computer.")
-                        .font(.footnote)
-                        .foregroundStyle(.white.opacity(0.85))
-                        .multilineTextAlignment(.center)
-                        .fixedSize(horizontal: false, vertical: true)
-                    Button {
-                        showPaste = true
-                    } label: {
-                        Text("Paste cookies instead")
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 18)
-                            .frame(minHeight: 44)
-                            .background(.white.opacity(0.18), in: Capsule())
-                    }
-                }
-            }
-        }
-    }
-
-    private var privacyLink: some View {
-        Button {
-            showPrivacy = true
-        } label: {
-            Text("How Perch keeps your login")
-                .font(.footnote.weight(.semibold))
-                .foregroundStyle(.white.opacity(0.9))
-                .underline()
-                .frame(minHeight: 44)
-        }
-    }
-
-    private func valueRow(_ symbol: String, _ text: String) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 12) {
-            Image(systemName: symbol)
-                .font(.body.weight(.semibold))
-                .foregroundStyle(.white)
-                .frame(width: 24)
-                .accessibilityHidden(true)
-            Text(text)
-                .font(.body)
-                .foregroundStyle(.white)
-                .fixedSize(horizontal: false, vertical: true)
-            Spacer(minLength: 0)
-        }
+        .background(Color(.systemBackground))
     }
 }
 
-/// The plain answer to "what happens to my login": shown from the welcome screen.
-struct PrivacyExplanationView: View {
+/// The plain answer to "what happens to my login".
+struct PrivacyPage: View {
+    var isSheet = false
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        NavigationStack {
-            List {
-                Section {
-                    Text("Perch talks to X directly from this iPhone and your Apple Watch. There is no Perch server in between.")
-                }
-                Section("Where your login lives") {
-                    Text("Your X session is kept in the Keychain on this iPhone and on your Apple Watch. The copy for your Watch is delivered by Apple's Watch Connectivity.")
-                }
-                Section("What logging out does") {
-                    Text("Logging out or removing an account deletes the stored session from this iPhone and your Watch. It does not end your session on x.com.")
-                }
-                Section("Who makes Perch") {
-                    Text("Perch is an independent app, not made by X.")
-                }
+        ScrollView {
+            VStack(alignment: .leading, spacing: 18) {
+                Text("On this iPhone and on your Watch, in Apple's Keychain.")
+                    .font(.title2.weight(.bold))
+                Text("There is no Perch server. Both apps talk to X directly, the way a browser does, and Apple carries the login from the iPhone to the Watch.")
+                Text("When you remove an account here, it is deleted from both. Your account on x.com stays as it is.")
+                Text("Perch is not made by X.").foregroundStyle(.secondary)
             }
-            .navigationTitle("How Perch keeps your login")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(Theme.margin)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .navigationTitle("Your login")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            if isSheet {
                 ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
             }
         }

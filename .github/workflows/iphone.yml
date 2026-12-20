@@ -21,7 +21,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: [PhoneScreensTests, PhoneStatesTests, PhoneFlowsTests]
+        suite: [PhoneScreensTests, PhoneStatesTests]
     timeout-minutes: 60
     env:
       XCODE_APP: /Applications/Xcode_26.6.app

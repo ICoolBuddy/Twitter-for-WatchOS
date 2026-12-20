@@ -27,7 +27,7 @@ struct DiagnosticsScreen: View {
             appSection
         }
         .listStyle(.insetGrouped)
-        .navigationTitle("Diagnostics")
+        .navigationTitle("Debug")
         .task { overrideURL = app.remoteOverrideURL?.absoluteString ?? "" }
     }
 
@@ -220,7 +220,7 @@ struct DiagnosticsScreen: View {
         Section {
             NavigationLink("Request log") { DebugLogView() }
         } header: {
-            Text("Debug")
+            Text("Requests")
         } footer: {
             Text("Recent requests, redacted on insert: cookie and token values never reach the log.")
         }
