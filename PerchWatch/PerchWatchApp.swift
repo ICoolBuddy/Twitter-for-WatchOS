@@ -208,31 +208,6 @@ struct WatchRootView: View {
     }
 }
 
-/// A toolbar control that acts on touch-DOWN. watchOS spends the first touch of a
-/// decelerating scroll stopping it, so a normal Button (which acts on touch-up) is
-/// ignored until the screen is static.
-struct TouchDownControl<Label: View>: View {
-    let action: () -> Void
-    @ViewBuilder var label: Label
-    @State private var last = Date.distantPast
-
-    var body: some View {
-        label
-            .contentShape(Rectangle())
-            .gesture(
-                DragGesture(minimumDistance: 0)
-                    .onChanged { value in
-                        guard abs(value.translation.width) < 10,
-                              abs(value.translation.height) < 10 else { return }
-                        let now = Date()
-                        guard now.timeIntervalSince(last) > 0.5 else { return }
-                        last = now
-                        action()
-                    }
-            )
-    }
-}
-
 /// The top-left corner where watchOS draws the back chevron, as a tap target that
 /// works while the list below is still moving.
 struct BackCornerTap: View {
@@ -346,14 +321,25 @@ struct PagerChrome<Content: View>: View {
     @ObservedObject var control: PagerControl
     @ViewBuilder var content: Content
 
+    private var title: String {
+        switch control.page {
+        case 1: return "For You"
+        case 2: return "Following"
+        default: return ""
+        }
+    }
+
     var body: some View {
         content
+            // Under the clock, like every pushed screen's title. The menu has none: it is
+            // recognisable by its content.
+            .navigationTitle(title)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
-                    // A real Button with a fixed 30 pt circular platter. `.bordered`
-                    // wrapped the 20x20 label in a capsule that came out taller than it
-                    // was wide (a vertical pill); drawing the circle ourselves is
-                    // deterministic and matches the system back chevron beside it.
+                    // No button style, font, frame or background: watchOS then draws the
+                    // same circle it gives its own back button, on every watchOS version.
+                    // A hand-drawn copy went stale on watchOS 27, and `.bordered` came
+                    // out as a vertical pill.
                     Button(action: { control.toggle() }) {
                         // Both symbols stay laid out: a ternary swapped their different
                         // widths inside the page animation and the item snapped.
@@ -361,16 +347,8 @@ struct PagerChrome<Content: View>: View {
                             Image(systemName: "line.3.horizontal").opacity(control.page == 0 ? 0 : 1)
                             Image(systemName: "chevron.left").opacity(control.page == 0 ? 1 : 0)
                         }
-                        .font(.system(size: 15, weight: .semibold))
-                        // Measured off a simulator screenshot of the system back button:
-                        // a 35 pt disc, 10% white fill, and a 1 pt rim at ~20% white.
-                        .frame(width: 35, height: 35)
-                        .background(Circle().fill(Color.white.opacity(0.10)))
-                        .overlay(Circle().strokeBorder(Color.white.opacity(0.20), lineWidth: 1))
-                        .overlay(alignment: .topTrailing) { UnreadDot(show: control.page != 0) }
-                        .contentShape(Circle())
                     }
-                    .buttonStyle(.plain)
+                    .overlay(alignment: .topTrailing) { UnreadDot(show: control.page != 0) }
                     .animation(nil, value: control.page)
                     .accessibilityLabel(control.page == 0 ? "Back to feed" : "Menu")
                     .accessibilityIdentifier("chrome.menuToggle")
@@ -466,11 +444,11 @@ struct RootPager: View {
             MenuView(onPick: { kind in goFeed(kind) })
                 .tag(0)
             HomeView(kind: .forYou, isActive: rootActive && control.page == 1,
-                     onSelect: { goFeed($0) }, refreshOther: { await following.refreshNewer() },
+                     refreshOther: { await following.refreshNewer() },
                      list: forYou, place: forYouPlace, visibility: forYouVisibility)
                 .tag(1)
             HomeView(kind: .following, isActive: rootActive && control.page == 2,
-                     onSelect: { goFeed($0) }, refreshOther: { await forYou.refreshNewer() },
+                     refreshOther: { await forYou.refreshNewer() },
                      list: following, place: followingPlace, visibility: followingVisibility)
                 .tag(2)
         }

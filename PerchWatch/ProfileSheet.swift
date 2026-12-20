@@ -49,25 +49,27 @@ struct ProfileSheet: View {
                     }
                     .toolbar {
                         ToolbarItem(placement: .cancellationAction) {
-                            // Touch-down, like the root back: a profile that is still
-                            // scrolling must not swallow the close tap.
-                            TouchDownControl(action: { dismiss() }) {
-                                Text("Close")
+                            // An unstyled icon button: watchOS draws its own circle, the
+                            // same as the back button of a post pushed here.
+                            Button { dismiss() } label: {
+                                Image(systemName: "xmark")
                             }
+                            .accessibilityLabel("Close")
                             // crown-lab: the routing tests close the sheet with this.
                             .accessibilityIdentifier("sheet.close")
-                            .accessibilityAddTraits(.isButton)
                         }
                     }
             }
             // A profile opened inside this sheet is pushed in its stack, never a
             // second sheet, so exactly one media host exists at a time.
             .environment(\.pushProfile, pushProfile)
-            // Same touch-down back as the root's: the system chevron ignores a tap while
-            // the post pushed here is still scrolling.
+            // Same touch-down back as the root's: a toolbar button ignores a tap while the
+            // list under it is still scrolling. Closes the sheet on the profile itself.
             .overlay(alignment: .topLeading) {
-                if !path.isEmpty, presenter.target == nil {
-                    BackCornerTap { if !path.isEmpty { path.removeLast() } }
+                if presenter.target == nil {
+                    BackCornerTap {
+                        if path.isEmpty { dismiss() } else { path.removeLast() }
+                    }
                 }
             }
 

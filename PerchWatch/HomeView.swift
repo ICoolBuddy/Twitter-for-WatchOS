@@ -11,8 +11,6 @@ struct HomeView: View {
     let kind: HomeKind
     /// This page is the one the root pager shows (crown focus follows it).
     var isActive: Bool = true
-    /// Tapping the other tab at the top switches feeds (the pager owns the page).
-    var onSelect: ((HomeKind) -> Void)? = nil
     /// Refresh the other timeline too: the owner asked for one refresh to cover both.
     var refreshOther: (() async -> Void)? = nil
 
@@ -49,7 +47,7 @@ struct HomeView: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     Color.clear.frame(height: 0).id(Self.topAnchor)
-                    timelineLabel
+                    offlineNote
                     content
                 }
                 .padding(.horizontal, Metrics.horizontalPadding)
@@ -130,52 +128,21 @@ struct HomeView: View {
         }
     }
 
-    /// X-style tabs: both feeds named, the current one bold white with a blue bar.
-    /// The first row of the list, so it scrolls away with the posts (owner,
-    /// 2026-11-18: not pinned). Tapping the other name switches feeds.
-    private var timelineLabel: some View {
-        VStack(spacing: 2) {
-            HStack(spacing: 16) {
-                feedTab(.forYou, "For You")
-                feedTab(.following, "Following")
-            }
-            // Cached posts on screen but the last refresh failed: say so, instead
-            // of an error line at the very bottom of the feed nobody sees.
-            if !list.isEmpty, list.error != nil, !list.isRefreshing {
-                Label(offlineText, systemImage: offlineSymbol)
-                    .font(.system(size: 10))
-                    .foregroundStyle(.orange)
-                    .lineLimit(1)
-            }
+    /// Cached posts on screen but the last refresh failed: say so, instead of an error
+    /// line at the very bottom of the feed nobody sees. (The feed's name is the
+    /// navigation title, see `PagerChrome`: the list starts with the first post.)
+    @ViewBuilder
+    private var offlineNote: some View {
+        if !list.isEmpty, list.error != nil, !list.isRefreshing {
+            Label(offlineText, systemImage: offlineSymbol)
+                .font(.system(size: 10))
+                .foregroundStyle(.orange)
+                .lineLimit(1)
+                .frame(maxWidth: .infinity)
+                .padding(.top, 2)
+                .padding(.bottom, 6)
         }
-        .frame(maxWidth: .infinity)
-        .padding(.top, 2)
-        .padding(.bottom, 6)
     }
-
-    private func feedTab(_ tab: HomeKind, _ title: String) -> some View {
-        let current = tab == kind
-        return Button {
-            if !current { onSelect?(tab) }
-        } label: {
-            VStack(spacing: 3) {
-                Text(title)
-                    .font(.system(size: 14, weight: current ? .bold : .medium))
-                    .foregroundStyle(current ? Color.white : Color.white.opacity(0.45))
-                Capsule()
-                    .fill(current ? Self.tabBlue : Color.clear)
-                    .frame(width: 26, height: 3)
-            }
-            // Bigger tap area without moving the tabs: the visual stays 14 pt text.
-            .contentShape(Rectangle().inset(by: -9))
-        }
-        .buttonStyle(.swipeSafe)
-        .accessibilityLabel(title + " timeline")
-        .accessibilityAddTraits(current ? .isSelected : [])
-    }
-
-    /// X's own blue.
-    private static let tabBlue = Color(red: 0.114, green: 0.608, blue: 0.941)
 
     private var offlineText: String {
         guard let e = list.error else { return "Offline · cached posts" }

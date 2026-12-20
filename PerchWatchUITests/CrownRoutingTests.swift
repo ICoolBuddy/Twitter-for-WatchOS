@@ -876,6 +876,50 @@ final class CrownRoutingTests: XCTestCase {
         for i in 0..<5 { shot("41-glow-pop-\(i)") }
     }
 
+    /// SHOT5: every leading button side by side: feed, menu, accounts popup, pushed
+    /// screens, profile popup, a post inside it, and the other feed's title.
+    func test56_leadingButtons() {
+        guard Self.selected("SHOT5") else { return }
+        launch()
+        shot("60-for-you")
+        app.swipeUp()
+        settle()
+        shot("61-for-you-scrolled")
+        app.swipeDown(); app.swipeDown()
+        settle()
+        XCTAssertTrue(swipe(to: "feed.following", right: false), "Following not reached")
+        shot("62-following")
+        XCTAssertTrue(swipe(to: "feed.forYou", right: true), "For You not reached")
+        guard tap("chrome.menuToggle", attempts: 1) else { XCTFail("no menu button"); return }
+        settle()
+        shot("63-menu")
+        if slowScrollTap("menu.account", label: "Accounts", fromTop: false) {
+            settle()
+            shot("64-accounts")
+            XCTAssertTrue(tap("accounts.close", attempts: 1), "the accounts Close was not tappable")
+            settle()
+            shot("65-menu-after-accounts")
+        } else { XCTFail("no account row") }
+        guard slowScrollTap("menu.likes", label: "Likes", fromTop: false) else { XCTFail("no Likes row"); return }
+        _ = probe("likes").waitForExistence(timeout: 10)
+        settle()
+        shot("66-likes")
+        _ = tapSystemBack()
+        settle()
+        shot("67-menu-after-back")
+        guard tap("chrome.menuToggle", attempts: 1) else { XCTFail("no back on the menu"); return }
+        settle()
+        guard tap("avatar." + FixtureID.photoPost) else { XCTFail("no avatar"); return }
+        _ = probe("profile").waitForExistence(timeout: 10)
+        settle()
+        shot("68-profile")
+        app.swipeUp()
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.10, dy: 0.11)).tap()
+        settle()
+        shot("69-after-close-while-scrolling")
+        XCTAssertFalse(probe("profile").exists, "the profile did not close while scrolling")
+    }
+
     /// SHOT2: screenshots of a pushed screen's toolbar (the "old glass back shows"
     /// report) and of a profile sheet.
     func test44_navBarShots() {

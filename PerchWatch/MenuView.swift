@@ -103,7 +103,7 @@ struct MenuView: View {
         .crownProbe("menu")
         .sheet(isPresented: $showAccounts) {
             // Switching opens the new account on For You; leaving the picker without
-            // switching (Done, the current account, swipe back) stays on the menu.
+            // switching (Close, the current account, swipe back) stays on the menu.
             AccountPicker(onSwitched: {
                 showAccounts = false
                 onPick(.forYou)
@@ -243,6 +243,7 @@ struct MenuView: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.swipeSafe)
+            .accessibilityIdentifier("menu.account")
             .frame(maxWidth: .infinity)
         } else if let viewer = app.viewer {
             Button {
@@ -262,6 +263,7 @@ struct MenuView: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.swipeSafe)
+            .accessibilityIdentifier("menu.account")
             .frame(maxWidth: .infinity)
         } else {
             Text("No account").foregroundStyle(.secondary)
@@ -343,12 +345,15 @@ struct AccountPicker: View {
                     .foregroundStyle(.secondary)
             }
             .navigationTitle("Accounts")
-            // Swiping right closes the picker, like the other screens (same as Done).
+            // Swiping right closes the picker, like the other screens (same as Close).
             .swipeBack()
             .onDisappear { if switching == nil, !didFinish { onClosed?() } }
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Done") { finish() }
+                    // Unstyled icon: watchOS draws the same circle as its back button.
+                    Button { finish() } label: { Image(systemName: "xmark") }
+                        .accessibilityLabel("Close")
+                        .accessibilityIdentifier("accounts.close")
                 }
             }
         }
