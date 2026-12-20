@@ -915,7 +915,9 @@ final class CrownRoutingTests: XCTestCase {
             guard slowScrollTap("settings." + page) else { XCTFail("no \(page) row"); continue }
             settle()
             shot("97-\(page)-0")
-            for i in 1...(page == "display" ? 6 : 2) { nudge(); shot("97-\(page)-\(i)") }
+            // Display starts with a slider, which keeps a drag for itself: start above it.
+            if page == "display" { nudge(from: 0.5, to: 0.1) }
+            for i in 1...(page == "display" ? 7 : 2) { nudge(); shot("97-\(page)-\(i)") }
             _ = tapSystemBack()
             settle()
         }
@@ -928,6 +930,17 @@ final class CrownRoutingTests: XCTestCase {
         guard slowScrollTap("settings.battery") else { XCTFail("no battery row"); return }
         settle()
         shot("98-custom-switches")
+        app.terminate()
+        launch(extra: ["-accentChoice", "orange"])
+        guard tap("chrome.menuToggle", attempts: 1) else { return }
+        settle()
+        shot("98-orange-menu")
+        app.terminate()
+        launch(extra: ["-accentChoice", "orange"])
+        guard tap("avatar." + FixtureID.photoPost, attempts: 1) else { return }
+        _ = probe("profile").waitForExistence(timeout: 10)
+        settle()
+        shot("98-orange-profile")
         app.terminate()
         launch(extra: ["-PerchScreen", "faces"])
         shot("99-complications")
@@ -942,9 +955,9 @@ final class CrownRoutingTests: XCTestCase {
     }
 
     /// A finger drag of under half a screen that stops where it is let go.
-    private func nudge() {
-        app.coordinate(withNormalizedOffset: CGVector(dx: 0.97, dy: 0.80))
-            .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.97, dy: 0.38)),
+    private func nudge(from: CGFloat = 0.80, to: CGFloat = 0.38) {
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.97, dy: from))
+            .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.97, dy: to)),
                    withVelocity: .slow, thenHoldForDuration: 0.2)
         Thread.sleep(forTimeInterval: 0.6)
     }

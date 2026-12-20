@@ -57,6 +57,7 @@ struct ProfileSheet: View {
                             .accessibilityLabel("Close")
                             // crown-lab: the routing tests close the sheet with this.
                             .accessibilityIdentifier("sheet.close")
+                            .tint(Color?.none)
                         }
                     }
             }

@@ -52,7 +52,7 @@ struct SettingsPageView: View {
     let page: SettingsPage
 
     var body: some View {
-        content.modifier(AccentTint()).swipeBack()
+        content.swipeBack()
     }
 
     @ViewBuilder private var content: some View {
