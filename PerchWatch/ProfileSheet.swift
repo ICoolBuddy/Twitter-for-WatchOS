@@ -61,6 +61,7 @@ struct ProfileSheet: View {
                         }
                     }
             }
+            .holdsStill(under: presenter.target)
             // A profile opened inside this sheet is pushed in its stack, never a
             // second sheet, so exactly one media host exists at a time.
             .environment(\.pushProfile, pushProfile)

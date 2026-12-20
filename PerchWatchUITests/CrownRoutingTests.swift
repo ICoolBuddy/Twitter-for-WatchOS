@@ -272,7 +272,7 @@ final class CrownRoutingTests: XCTestCase {
             guard self.openViewer(tile: "media.tile." + FixtureID.photoPost + ".0") else {
                 return .blocked("the first post's photo tile did not open the viewer")
             }
-            // Record only: no touch needed to rotate, then close.
+            let before = self.read("feed.forYou")?.y
             self.rotate()
             self.settle()
             let x = self.coverXNote()
@@ -283,7 +283,12 @@ final class CrownRoutingTests: XCTestCase {
             guard !self.element("media.viewer").exists else {
                 return .blocked("the viewer did not close")
             }
-            return .ready("photo viewer opened, \(x), closed by \(how)")
+            // The crown belongs to the photo: the feed must be where it was left.
+            let after = self.read("feed.forYou")?.y
+            guard let before, let after, abs(after - before) < 5 else {
+                return .blocked("BUG the feed moved behind the photo: \(before ?? -1) -> \(after ?? -1)")
+            }
+            return .ready("photo viewer opened, \(x), closed by \(how), feed stayed at \(Int(after))")
         }
     }
 
@@ -508,6 +513,9 @@ final class CrownRoutingTests: XCTestCase {
                 return .blocked("the post page's photo did not open the viewer")
             }
             self.settle()
+            let before = self.read("post")?.y
+            self.rotate()
+            self.settle()
             let x = self.coverXNote()
             guard let how = self.closeViewer(preferX: preferX) else {
                 return .blocked("the viewer would not close (\(x))")
@@ -515,6 +523,10 @@ final class CrownRoutingTests: XCTestCase {
             self.settle()
             guard self.probe("post").exists else {
                 return .blocked("closing the viewer left the post page")
+            }
+            let after = self.read("post")?.y
+            guard let before, let after, abs(after - before) < 5 else {
+                return .blocked("BUG the post moved behind the photo: \(before ?? -1) -> \(after ?? -1)")
             }
             let first = self.tapSystemBack()
             self.settle()
@@ -636,6 +648,11 @@ final class CrownRoutingTests: XCTestCase {
             var seen = false
             func poll() {
                 if !seen { seen = pill.contains { self.app.staticTexts[$0].exists } }
+                // The app's own count: the fixture refresh is over before a crown turn ends.
+                if !seen, let raw = self.read("feed.forYou")?.raw,
+                   let fires = raw.range(of: "fires[1-9]", options: .regularExpression) {
+                    seen = !fires.isEmpty
+                }
             }
             if finger {
                 let start = self.app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.35))

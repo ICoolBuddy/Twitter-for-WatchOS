@@ -142,6 +142,7 @@ struct WatchRootView: View {
                         RouteView(route: route, pop: { nav.back() })
                     }
                 }
+                .holdsStill(under: presenter.target)
             } else {
                 NavigationStack { OnboardingView() }
             }

@@ -9,8 +9,8 @@ import WidgetKit
 @main
 struct PerchWidgetBundle: WidgetBundle {
     var body: some Widget {
-        FeedComplication(kind: ComplicationKind.forYou, feed: "forYou", title: "For You", symbol: "sparkles")
-        FeedComplication(kind: ComplicationKind.following, feed: "following", title: "Following", symbol: "person.2.fill")
+        ForYouComplication()
+        FollowingComplication()
         NotificationsComplication()
         PerchComplication()
     }
@@ -63,23 +63,27 @@ struct FeedProvider: TimelineProvider {
     }
 }
 
-struct FeedComplication: Widget {
-    var kind = ComplicationKind.forYou
-    var feed = "forYou"
-    var title = "For You"
-    var symbol = "sparkles"
-
-    init() {}
-    init(kind: String, feed: String, title: String, symbol: String) {
-        self.kind = kind; self.feed = feed; self.title = title; self.symbol = symbol
-    }
-
+/// Two plain widgets on purpose. WidgetKit accepts only fixed text as a name or description:
+/// one shared widget with "… from \(title)" stopped the whole extension while watchOS asked
+/// what it offers, and every Perch complication went black (1.1.0, crash of 2026-12-20).
+struct ForYouComplication: Widget {
     var body: some WidgetConfiguration {
-        StaticConfiguration(kind: kind, provider: FeedProvider(feed: feed)) { entry in
-            FeedEntryView(entry: entry, feed: feed, title: title, symbol: symbol)
+        StaticConfiguration(kind: ComplicationKind.forYou, provider: FeedProvider(feed: "forYou")) { entry in
+            FeedEntryView(entry: entry, feed: "forYou", title: "For You", symbol: "sparkles")
         }
-        .configurationDisplayName(title)
-        .description("The newest posts from \(title). Tap one to open it.")
+        .configurationDisplayName("For You")
+        .description("The newest posts from For You. Tap one to open it.")
+        .supportedFamilies([.accessoryRectangular, .accessoryInline, .accessoryCircular, .accessoryCorner])
+    }
+}
+
+struct FollowingComplication: Widget {
+    var body: some WidgetConfiguration {
+        StaticConfiguration(kind: ComplicationKind.following, provider: FeedProvider(feed: "following")) { entry in
+            FeedEntryView(entry: entry, feed: "following", title: "Following", symbol: "person.2.fill")
+        }
+        .configurationDisplayName("Following")
+        .description("The newest posts from Following. Tap one to open it.")
         .supportedFamilies([.accessoryRectangular, .accessoryInline, .accessoryCircular, .accessoryCorner])
     }
 }

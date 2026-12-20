@@ -172,6 +172,23 @@ jobs:
             exit 1
           fi
 
+      # A crash in the complications is invisible in the app: watchOS just shows them black.
+      - name: Complications did not crash
+        if: always()
+        run: |
+          sleep 5
+          echo "--- what watchOS says about the widget ---"
+          xcrun simctl spawn "${{ steps.sim.outputs.udid }}" log show --last 50m --style compact \
+            --predicate 'process == "PerchWidget" OR (process == "chronod" AND eventMessage CONTAINS "atchkitapp.widget")' \
+            2>/dev/null | grep -iE "descriptor|fatal|crash|error|PerchWidget" | cut -c1-260 | head -40 || true
+          ls -la ~/Library/Logs/DiagnosticReports | grep -i perch || true
+          if ls ~/Library/Logs/DiagnosticReports | grep -q '^PerchWidget'; then
+            mkdir -p build/attachments
+            cp ~/Library/Logs/DiagnosticReports/PerchWidget* build/attachments/
+            echo "::error::PerchWidget crashed"
+            exit 1
+          fi
+
       - name: Export screenshots
         if: always()
         run: |
