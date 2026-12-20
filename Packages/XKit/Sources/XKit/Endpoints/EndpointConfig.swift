@@ -129,6 +129,6 @@ public struct EndpointConfig: Codable, Sendable, Equatable {
         }
         return EndpointConfig(updatedAt: "", bearer: publicBearer, graphqlBase: "https://x.com/i/api/graphql",
                               operations: [:], featureValues: [:],
-                              signer: SignerInfo(indices: [35, 42, 37, 10], source: "x-web"), legacySigner: nil)
+                              signer: SignerInfo(indices: [47, 0, 20, 37], source: "x-web"), legacySigner: nil)
     }()
 }

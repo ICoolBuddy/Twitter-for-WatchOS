@@ -91,4 +91,33 @@ final class TransactionTests: XCTestCase {
         let js = "var a=parseInt(e[35],16),b=(e[42], 16)*x(e[37],16);q=(W[10],16)"
         XCTAssertEqual(HTMLExtract.signerIndices(in: js), [35, 42, 37, 10])
     }
+
+    /// Answers by file name; anything unknown is an empty script.
+    private struct Site: HTTPTransport {
+        let files: [String: String]
+        func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+            let body = files[request.url!.lastPathComponent] ?? ""
+            return (Data(body.utf8), HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+        }
+    }
+
+    /// The site of 2026-12-20: page script -> startup-dynamic (a long name) -> a lazily called
+    /// chunk without the plain clock offset. Perch missed it and signed with old indices.
+    func testFindsTheSignerOfTheCurrentSite() async throws {
+        var files = ["c14647e23307b.js": #"import{a}from"./startup-dynamic-cc740660c6695.js";import"./c153e7223cee7.js";"#,
+                     "startup-dynamic-cc740660c6695.js":
+                        #"let x=["assets/c419e3e60c23b.js","assets/ca7d487f8151e.js"];import(`./c419e3e60c23b.js`).then(e=>e.default())"#,
+                     "c419e3e60c23b.js": "var q=0x644f6370;f(t[47],16),g(t[0],16)*h(t[20],16)*k(t[37],16)"]
+        let page = ["https://abs.twimg.com/x-web/x-web/assets/c14647e23307b.js"]
+        var f = TransactionMaterialFetcher(transport: Site(files: files), credentials: nil, config: .bundled)
+        f.maxChunkScans = 3
+        let found = try await f.scanXWeb(scripts: page)
+        XCTAssertEqual(found, [47, 0, 20, 37])
+
+        // No signer: say so instead of using remembered indices for this page.
+        files["c419e3e60c23b.js"] = nil
+        let none = TransactionMaterialFetcher(transport: Site(files: files), credentials: nil, config: .bundled)
+        let nothing = try await none.signerIndices(pageHTML: "<script src=\"\(page[0])\"></script>")
+        XCTAssertNil(nothing)
+    }
 }

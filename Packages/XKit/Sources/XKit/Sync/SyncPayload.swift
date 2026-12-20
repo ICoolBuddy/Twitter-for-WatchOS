@@ -92,7 +92,12 @@ public struct SyncPayload: Codable, Sendable, Equatable {
                 _ = await store.upsertAccount(credentials, user: nil)
             }
             if let config { await store.mergeConfig(config) }
-            if let material { await store.setMaterial(material) }
+            // The Watch renews its key itself when X turns one down: an older one from the
+            // iPhone must not replace it.
+            if let material {
+                let own = await store.material
+                if own == nil || own!.fetchedAt < material.fetchedAt { await store.setMaterial(material) }
+            }
             if remoteOverrideIsAuthoritative == true {
                 await store.setRemoteOverrideURL(remoteOverrideURL.flatMap(URL.init(string:)))
             } else if let remoteOverrideURL {

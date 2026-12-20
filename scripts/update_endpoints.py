@@ -137,7 +137,7 @@ def main():
         if k in previous.get("operations", {}):
             ops[k] = previous["operations"][k]
 
-    signer = previous.get("signer", {"indices": [35, 42, 37, 10], "source": "x-web"})
+    signer = previous.get("signer", {"indices": [47, 0, 20, 37], "source": "x-web"})
     out = {
         "version": 1,
         "updatedAt": dt.datetime.now(dt.timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z"),

@@ -392,6 +392,7 @@ public actor LiveXClient: XClient {
     private struct RetryBudget {
         var csrf = false        // 403/353 with a rotated ct0: one more attempt
         var material = false    // empty-body 404 on a GraphQL call: one signer refresh + retry
+        var resends = 0         // the same, sent again with a newly made id
         var transient = false   // network error / 5xx on a read: one more attempt
     }
 
@@ -504,9 +505,20 @@ public actor LiveXClient: XClient {
                 // (twscrape #306/#322, twikit #419); a 404 with a body is a real 404 or a
                 // restricted account, which no signer can fix (twscrape #367).
                 let materialAge = material.map { Date().timeIntervalSince($0.fetchedAt) } ?? .infinity
-                if graphQL, !budget.material, errorText.isEmpty, materialAge > Self.materialRefreshCooldown,
-                   refreshMaterial != nil {
+                let canRefresh = !budget.material && materialAge > Self.materialRefreshCooldown && refreshMaterial != nil
+                // X also turns down some good ids (one in four, measured by others on
+                // CreateBookmark) and takes the same request with a new one. Nothing was
+                // done on X yet, so a mutation may be sent again. Not worth it with indices
+                // that were only remembered: those need the download.
+                if graphQL, errorText.isEmpty, let material,
+                   !(canRefresh && material.source.hasSuffix("-fallback")),
+                   budget.resends < (canRefresh ? 1 : 2) {
+                    budget.resends += 1
+                    continue
+                }
+                if graphQL, errorText.isEmpty, canRefresh {
                     budget.material = true
+                    budget.resends = 0
                     do { _ = try await freshMaterial() }
                     catch is CancellationError { throw CancellationError() }
                     catch { throw XError.notFound }

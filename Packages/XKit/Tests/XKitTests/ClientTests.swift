@@ -91,7 +91,8 @@ final class ClientTests: XCTestCase {
     func testStatusMapping() async {
         let store = await makeStore()
         func run(_ status: Int, _ body: String = "{}") async -> XError? {
-            let stub = StubTransport([.init(status: status, body: Data(body.utf8))])
+            // The same answer every time: an empty 404 is sent again with a new id first.
+            let stub = StubTransport(Array(repeating: .init(status: status, body: Data(body.utf8)), count: 4))
             let client = LiveXClient(store: store, transport: stub, log: RequestLog(), limiter: RateLimiter(minimumGap: 0))
             do { _ = try await client.badgeCounts(); return nil } catch { return error as? XError }
         }
@@ -134,7 +135,9 @@ final class ClientTests: XCTestCase {
         await store.setMaterial(TransactionMaterial(
             verificationKey: "apq2SfoM1EWywcDsmgNQPSj3jOxdYOEh3+PaeD5ZUmrl3Nof03MzwPFtjNK+Tvo1",
             animationKey: "81ec7d100100", fetchedAt: Date(timeIntervalSinceNow: -3600), source: "old"))
-        let stub = StubTransport([.init(status: 404, body: Data()), .init(status: 200, body: Data(#"{"data":{}}"#.utf8))])
+        // Once more with a new id, then the new signer.
+        let stub = StubTransport([.init(status: 404, body: Data()), .init(status: 404, body: Data()),
+                                  .init(status: 200, body: Data(#"{"data":{}}"#.utf8))])
         let counter = Counter()
         let client = LiveXClient(store: store, transport: stub, log: RequestLog(), limiter: RateLimiter(minimumGap: 0),
                                  refreshMaterial: {
@@ -145,9 +148,67 @@ final class ClientTests: XCTestCase {
         _ = try await client.badgeCounts()
         let n = await counter.value
         XCTAssertEqual(n, 1)
-        XCTAssertEqual(stub.requests.count, 2)
+        XCTAssertEqual(stub.requests.count, 3)
         let src = await store.material?.source
         XCTAssertEqual(src, "fresh")
+    }
+
+    /// X turns down some good ids: a bookmark is sent again with a new one, no download.
+    func testBookmarkTurnedDownOnceIsSentAgainWithANewId() async throws {
+        let store = await makeStore()          // material fetched "now"
+        let stub = StubTransport([.init(status: 404, body: Data()),
+                                  .init(status: 200, body: Data(#"{"data":{"tweet_bookmark_put":"Done"}}"#.utf8))])
+        let counter = Counter()
+        let client = LiveXClient(store: store, transport: stub, log: RequestLog(), limiter: RateLimiter(minimumGap: 0),
+                                 refreshMaterial: { await counter.inc(); throw XError.network("must not download") })
+        try await client.setBookmarked(true, tweetId: "123")
+        let n = await counter.value
+        XCTAssertEqual(n, 0)
+        let ids = stub.requests.compactMap { $0.value(forHTTPHeaderField: "x-client-transaction-id") }
+        XCTAssertEqual(ids.count, 2)
+        XCTAssertEqual(Set(ids).count, 2)
+    }
+
+    /// Turned down every time: it ends, and says so.
+    func testBookmarkTurnedDownForGoodFails() async throws {
+        let store = await makeStore()
+        let stub = StubTransport(Array(repeating: .init(status: 404, body: Data()), count: 10))
+        let client = LiveXClient(store: store, transport: stub, log: RequestLog(), limiter: RateLimiter(minimumGap: 0))
+        do { try await client.setBookmarked(true, tweetId: "123"); XCTFail("must fail") }
+        catch { XCTAssertEqual(error as? XError, .notFound) }
+        XCTAssertEqual(stub.requests.count, 3)
+    }
+
+    /// A key made with remembered indices is not worth a second try: download at once.
+    func testFallbackKeyIsRenewedAtOnce() async throws {
+        let store = await makeStore()
+        let key = "apq2SfoM1EWywcDsmgNQPSj3jOxdYOEh3+PaeD5ZUmrl3Nof03MzwPFtjNK+Tvo1"
+        await store.setMaterial(TransactionMaterial(verificationKey: key, animationKey: "81ec7d100100",
+                                                    fetchedAt: Date(timeIntervalSinceNow: -3600), source: "x-web-fallback"))
+        let stub = StubTransport([.init(status: 404, body: Data()),
+                                  .init(status: 200, body: Data(#"{"data":{"tweet_bookmark_put":"Done"}}"#.utf8))])
+        let client = LiveXClient(store: store, transport: stub, log: RequestLog(), limiter: RateLimiter(minimumGap: 0),
+                                 refreshMaterial: { TransactionMaterial(verificationKey: key, animationKey: "81ec7d100100", source: "x-web") })
+        try await client.setBookmarked(true, tweetId: "123")
+        XCTAssertEqual(stub.requests.count, 2)
+        let src = await store.material?.source
+        XCTAssertEqual(src, "x-web")
+    }
+
+    /// The Watch's newer key survives a sync with an older one from the iPhone.
+    func testSyncKeepsTheNewerSigningKey() async throws {
+        let store = await makeStore()
+        let key = "apq2SfoM1EWywcDsmgNQPSj3jOxdYOEh3+PaeD5ZUmrl3Nof03MzwPFtjNK+Tvo1"
+        func sync(_ age: TimeInterval, _ source: String) async -> String? {
+            let m = TransactionMaterial(verificationKey: key, animationKey: "81ec7d100100",
+                                        fetchedAt: Date(timeIntervalSinceNow: age), source: source)
+            await SyncPayload(command: .update, material: m).apply(to: store)
+            return await store.material?.source
+        }
+        let older = await sync(-3600, "older")
+        XCTAssertNotEqual(older, "older")
+        let newer = await sync(60, "newer")
+        XCTAssertEqual(newer, "newer")
     }
 
     func testRedactor() {

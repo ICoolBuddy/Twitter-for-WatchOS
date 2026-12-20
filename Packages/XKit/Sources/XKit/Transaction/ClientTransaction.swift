@@ -291,8 +291,9 @@ public enum HTMLExtract {
 
     /// Key-byte indices from a signer script: every `(x[NN], 16)` occurrence.
     public static func signerIndices(in js: String) -> [Int] {
-        // Equivalent of /(\(\w{1}\[(\d{1,2})\],\s*16\))+/g group 2.
-        guard let re = try? NSRegularExpression(pattern: #"\(\w\[(\d{1,2})\],\s*16\)"#) else { return [] }
+        // Equivalent of /(\(\w{1,2}\[(\d{1,2})\],\s*16\))+/g group 2 (some builds use
+        // two-letter names).
+        guard let re = try? NSRegularExpression(pattern: #"\(\w{1,2}\[(\d{1,2})\],\s*16\)"#) else { return [] }
         let ns = js as NSString
         return re.matches(in: js, range: NSRange(location: 0, length: ns.length)).compactMap {
             Int(ns.substring(with: $0.range(at: 1)))

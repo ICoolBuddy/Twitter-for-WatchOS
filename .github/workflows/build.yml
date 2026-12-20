@@ -61,6 +61,14 @@ jobs:
           grep -E ': error:|failed|XCTAssert' test.log | grep -v "^Test Suite" | head -40 || true
           exit $STATUS
 
+      # Against the live, logged-out site: does Perch still find the signer? X changes it
+      # without notice, and a runner can be refused, so this only reports.
+      - name: Signer on the live site (report only)
+        continue-on-error: true
+        timeout-minutes: 5
+        working-directory: Packages/XKit
+        run: PERCH_LIVE=1 swift test --filter LiveTests 2>&1 | grep -E "LIVE|error:|passed|failed" | head -30
+
       - name: Archive (unsigned)
         run: |
           mkdir -p build
