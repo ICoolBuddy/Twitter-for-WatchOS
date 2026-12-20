@@ -451,7 +451,7 @@ struct FeedPostView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    /// Small outlined capsule under a clamped post: the plain text button was
+    /// Small glass capsule under a clamped post: the plain text button was
     /// impossible to tell from a link.
     private var showMoreButton: some View {
         Button {
@@ -463,12 +463,10 @@ struct FeedPostView: View {
                     .font(.system(size: 9, weight: .bold))
             }
             .font(.system(size: 12 * textScale, weight: .medium))
-            .foregroundStyle(.secondary)
-            .padding(.horizontal, 10)
-            .padding(.vertical, 4)
-            .overlay(
-                Capsule().strokeBorder(Color.white.opacity(0.18), lineWidth: 1)
-            )
+            .foregroundStyle(.white.opacity(0.85))
+            .padding(.horizontal, 12)
+            .padding(.vertical, 6)
+            .glassPlatter(Capsule())
             .contentShape(Capsule())
         }
         .buttonStyle(.swipeSafe)

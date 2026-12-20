@@ -52,10 +52,13 @@ struct SavedView: View {
                         }
                         .font(.system(size: 11, weight: .medium))
                         .foregroundStyle(store.isNearlyFull(used) ? Color.orange : Color.secondary)
-                        .padding(.vertical, 6)
-                        .contentShape(Rectangle())
+                        .padding(.horizontal, 12)
+                        .frame(minHeight: 32)
+                        .glassPlatter(Capsule())
+                        .contentShape(Capsule())
                     }
                     .buttonStyle(.swipeSafe)
+                    .padding(.bottom, 4)
                     .accessibilityLabel("Storage used: \(size(used)) of \(size(store.budgetBytes))")
                     .accessibilityHint(largestFirst ? "Sorts by newest" : "Sorts by largest")
                 }
@@ -205,22 +208,18 @@ struct SavedDetailView: View {
                     .font(.system(size: 12))
                     .foregroundStyle(.orange)
                 Button { store.retry(id) } label: {
-                    Label("Retry download", systemImage: "arrow.clockwise")
-                        .font(.system(size: 12, weight: .semibold))
-                        .frame(maxWidth: .infinity)
+                    Label("Retry download", systemImage: "arrow.clockwise").glassWideButton()
                 }
                 .buttonStyle(.swipeSafe)
             }
 
-            Button(role: .destructive, action: SwipeGuard.run {
+            Button(role: .destructive) {
                 store.remove(id)
                 popScreen?()
-            }) {
-                Text("Remove from saved")
-                    .multilineTextAlignment(.center)
-                    .frame(maxWidth: .infinity, alignment: .center)
+            } label: {
+                Text("Remove from saved").glassWideButton(tint: .red)
             }
-            .frame(maxWidth: .infinity)
+            .buttonStyle(.swipeSafe)
             .padding(.top, 4)
         }
         .padding(.horizontal, Metrics.horizontalPadding)

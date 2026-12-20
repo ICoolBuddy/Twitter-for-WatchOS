@@ -386,21 +386,29 @@ struct PostActionRow: View {
                     Label("Reply failed. Tap to retry", systemImage: "arrow.clockwise")
                         .font(.caption2)
                         .foregroundStyle(.orange)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 6)
+                        .glassPlatter(Capsule())
                         .frame(maxWidth: .infinity)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.swipeSafe)
-                .frame(maxWidth: .infinity)
                 .transition(.opacity)
             } else if let tooLongMessage, !sendingReply {
                 HStack(spacing: 6) {
                     Text(tooLongMessage)
                         .font(.caption2)
                         .foregroundStyle(.orange)
-                    Button("Discard") {
+                    Button {
                         DraftStore.clear(replyTo: tweet.id)
                         self.tooLongMessage = nil
+                    } label: {
+                        Text("Discard")
+                            .font(.caption2)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 6)
+                            .glassPlatter(Capsule())
                     }
-                    .font(.caption2)
                     .buttonStyle(.swipeSafe)
                 }
                 .frame(maxWidth: .infinity)
@@ -594,41 +602,40 @@ struct ErrorStateView: View {
                 #if os(watchOS)
                 Text("Open Perch on your iPhone and log in again.")
                     .font(.caption2).foregroundStyle(.secondary).multilineTextAlignment(.center)
-                Button("Sync from iPhone", action: SwipeGuard.run {
+                wideButton("Sync from iPhone") {
                     app.sync?.syncNow()
                     // The channel's own status, not "Requested…": it may not have asked.
                     message = app.sync?.statusText
-                })
-                    .frame(maxWidth: .infinity)
+                }
                 #else
                 Text("Log in again from the Account section.").font(.caption).foregroundStyle(.secondary)
                 #endif
             // One remedy per error: XKit decided which one fits (`XError.recovery`).
             case .refreshEndpoints:
-                Button(working ? "Updating…" : "Update endpoints", action: SwipeGuard.run {
+                wideButton(working ? "Updating…" : "Update endpoints") {
                     recover { try await app.repairEndpoints() }
-                })
-                .frame(maxWidth: .infinity)
+                }
                 .disabled(working)
             case .refreshMaterial:
-                Button(working ? "Renewing…" : "Renew signing key", action: SwipeGuard.run {
+                wideButton(working ? "Renewing…" : "Renew signing key") {
                     recover { try await app.refreshMaterial() }
-                })
-                .frame(maxWidth: .infinity)
+                }
                 .disabled(working)
             case .wait:
                 EmptyView()
             case .retry:
                 if let retry {
-                    Button("Retry", action: SwipeGuard.run {
-                        Task { await retry() }
-                    })
-                        .frame(maxWidth: .infinity)
+                    wideButton("Retry") { Task { await retry() } }
                 }
             }
         }
         .padding(.vertical, 8)
         .frame(maxWidth: .infinity)
+    }
+
+    private func wideButton(_ title: String, _ action: @escaping @MainActor () -> Void) -> some View {
+        Button { action() } label: { Text(title).glassWideButton() }
+            .buttonStyle(.swipeSafe)
     }
 
     /// Runs a remedy, then retries the failed load.
@@ -679,13 +686,9 @@ struct PagingFooter<Item: Identifiable & Hashable>: View {
                 Button {
                     list.retryMore()
                 } label: {
-                    Label("Retry", systemImage: "arrow.clockwise")
-                        .font(.system(size: 13, weight: .semibold))
-                        .frame(maxWidth: .infinity)
+                    Label("Retry", systemImage: "arrow.clockwise").glassWideButton()
                 }
                 .buttonStyle(.swipeSafe)
-                .foregroundStyle(Color.accentColor)
-                .frame(maxWidth: .infinity)
                 .padding(.vertical, 4)
             }
             .frame(maxWidth: .infinity)

@@ -140,7 +140,7 @@ struct MediaViewer: View {
                     .foregroundStyle(.white.opacity(0.75))
                     .padding(.horizontal, 6)
                     .padding(.vertical, 2)
-                    .background(Color.black.opacity(0.55), in: Capsule())
+                    .glassPlatter(Capsule(), interactive: false)
                     .padding(.trailing, 6)
                     .padding(.bottom, 4)
             }
@@ -323,7 +323,7 @@ private struct MediaPhotoPage: View {
                             .font(.caption2)
                             .padding(.horizontal, 8)
                             .padding(.vertical, 4)
-                            .background(Color.black.opacity(0.65), in: Capsule())
+                            .glassPlatter(Capsule(), interactive: false)
                             .padding(.bottom, 24)
                             .allowsHitTesting(false)
                     }
@@ -530,7 +530,7 @@ private struct MediaVideoPage: View {
             .foregroundStyle(.white)
             .padding(.horizontal, 9)
             .frame(height: 22)
-            .background(Color.black.opacity(0.6), in: Capsule())
+            .glassPlatter(Capsule(), interactive: false)
             .padding(.bottom, 34)
         }
         .allowsHitTesting(false)
@@ -570,7 +570,7 @@ private struct MediaVideoPage: View {
             .foregroundStyle(.secondary)
             .padding(.horizontal, 8)
             .padding(.vertical, 5)
-            .background(Color.black.opacity(0.65), in: Capsule())
+            .glassPlatter(Capsule(), interactive: false)
         }
         .buttonStyle(.plain)
         .accessibilityLabel("\(message). Tap to retry.")

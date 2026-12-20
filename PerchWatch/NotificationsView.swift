@@ -75,15 +75,7 @@ struct NotificationsView: View {
                     kindRaw = k.rawValue
                     markedRead = false
                 } label: {
-                    Text(k.rawValue)
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(kind == k ? Color.black : Color.secondary)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 4)
-                        .background(kind == k ? Color.white : Color.white.opacity(0.1), in: Capsule())
-                        // The capsule stays small; the finger gets more (HIG: 28 pt at least).
-                        .frame(minHeight: 36)
-                        .contentShape(Rectangle())
+                    Text(k.rawValue).glassChip(selected: kind == k)
                 }
                 .buttonStyle(.swipeSafe)
                 .accessibilityAddTraits(kind == k ? .isSelected : [])

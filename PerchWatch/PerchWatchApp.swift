@@ -185,7 +185,7 @@ struct WatchRootView: View {
                     .foregroundStyle(.orange)
                     .padding(.horizontal, 8)
                     .padding(.vertical, 4)
-                    .background(.ultraThinMaterial, in: Capsule())
+                    .glassPlatter(Capsule(), interactive: false)
                     .allowsHitTesting(false)
             }
         }
@@ -274,7 +274,7 @@ struct SessionExpiredBanner: View {
             .padding(.horizontal, 10)
             .padding(.vertical, 6)
             .frame(maxWidth: .infinity)
-            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .glassPlatter(RoundedRectangle(cornerRadius: 14, style: .continuous))
         }
         .buttonStyle(.plain)
         .padding(.horizontal, 6)
@@ -425,8 +425,7 @@ private struct FeedNamePill: View {
                     .foregroundStyle(.white)
                     .padding(.horizontal, 11)
                     .padding(.vertical, 5)
-                    .background(Color.black.opacity(0.75), in: Capsule())
-                    .overlay(Capsule().strokeBorder(Color.white.opacity(0.18)))
+                    .glassPlatter(Capsule(), interactive: false)
                     .id(shown)
                     .transition(reduceMotion ? .opacity
                                 : .scale(scale: 0.85, anchor: .top).combined(with: .opacity))
@@ -667,8 +666,9 @@ struct OnboardingView: View {
                     sync.syncNow()
                 } label: {
                     Label("Sync from iPhone", systemImage: "iphone.and.arrow.forward")
-                        .frame(maxWidth: .infinity)
+                        .glassWideButton(tint: .accentColor)
                 }
+                .buttonStyle(.swipeSafe)
                 Text(sync.statusText).font(.caption2).foregroundStyle(.secondary).multilineTextAlignment(.center)
             }
             .padding(.horizontal, 4)

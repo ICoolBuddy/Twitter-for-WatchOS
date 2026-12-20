@@ -398,11 +398,7 @@ struct RefreshStatus: View {
         .foregroundStyle(.white.opacity(0.9))
         .padding(.horizontal, 9)
         .padding(.vertical, 3)
-        // The app's own pill look (viewer counter, volume HUD): a flat black
-        // capsule, no material — the system spinner that came with a material
-        // background was a big grey disc on watchOS.
-        .background(Color.black.opacity(0.6), in: Capsule())
-        .overlay(Capsule().strokeBorder(Color.white.opacity(0.12)))
+        .glassPlatter(Capsule(), interactive: false)
     }
 }
 

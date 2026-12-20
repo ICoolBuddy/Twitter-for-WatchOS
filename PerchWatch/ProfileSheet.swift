@@ -263,20 +263,15 @@ struct ProfileContent: View {
     @ViewBuilder
     private var followButton: some View {
         if let u = user, !isSelf {
-            Button(action: SwipeGuard.run {
-                toggleFollow(u)
-            }) {
+            Button { toggleFollow(u) } label: {
                 HStack(spacing: 4) {
-                    if followBusy { ProgressView() }
+                    if followBusy { ProgressView().fixedSize() }
                     Text(following ? "Following" : "Follow")
-                        .font(.system(size: 15, weight: .semibold))
                 }
-                .frame(maxWidth: .infinity)
+                .glassWideButton(tint: following ? nil : .accentColor)
             }
-            .buttonStyle(.borderedProminent)
-            .buttonBorderShape(.capsule)
+            .buttonStyle(.swipeSafe)
             .disabled(followBusy)
-            .tint(following ? Color.gray : Color.accentColor)
             .frame(maxWidth: .infinity)
             .padding(.top, 6)
         }

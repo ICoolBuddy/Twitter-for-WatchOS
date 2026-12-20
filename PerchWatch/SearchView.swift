@@ -69,9 +69,9 @@ struct SearchView: View {
                 Spacer(minLength: 0)
             }
             .font(.system(size: 15))
-            .padding(.horizontal, 10)
-            .padding(.vertical, 8)
-            .background(Color.white.opacity(0.1), in: Capsule())
+            .padding(.horizontal, 12)
+            .frame(minHeight: 40)
+            .glassPlatter(Capsule())
             .contentShape(Capsule())
         } onSubmit: { text in
             let q = text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -103,14 +103,7 @@ struct SearchView: View {
             storedProduct = p.rawValue
             run()
         } label: {
-            Text(label)
-                .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(product == p ? Color.black : Color.secondary)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 4)
-                .background(product == p ? Color.white : Color.white.opacity(0.1), in: Capsule())
-                .frame(minHeight: 36)
-                .contentShape(Rectangle())
+            Text(label).glassChip(selected: product == p)
         }
         .buttonStyle(.swipeSafe)
         .accessibilityAddTraits(product == p ? .isSelected : [])

@@ -1,0 +1,45 @@
+import SwiftUI
+
+/// The one look of every button and pill Perch draws itself: the system's Liquid Glass,
+/// the same material watchOS and iOS use for their own toolbar buttons. Toolbar buttons
+/// and list rows are drawn by the system and need nothing.
+///
+/// A background and not `.buttonStyle(.glass)`, because the buttons keep `.swipeSafe`
+/// (a tap that ends a swipe between pages must not press them).
+extension View {
+    /// - Parameters:
+    ///   - tint: the chosen or main button; nil for a normal one.
+    ///   - interactive: false for pills that only tell something.
+    @ViewBuilder
+    func glassPlatter<S: InsettableShape>(_ shape: S, tint: Color? = nil, interactive: Bool = true) -> some View {
+        if #available(watchOS 26.0, iOS 26.0, *) {
+            glassEffect(.regular.tint(tint).interactive(interactive), in: shape)
+        } else {
+            background(tint ?? Color.white.opacity(0.12), in: shape)
+                .overlay(shape.strokeBorder(Color.white.opacity(0.18), lineWidth: 0.5))
+        }
+    }
+
+    /// A full-width button with words ("Retry", "Follow"): apply to the label.
+    func glassWideButton(tint: Color? = nil) -> some View {
+        font(.system(size: 15, weight: .semibold))
+            .foregroundStyle(.white)
+            .frame(maxWidth: .infinity, minHeight: 40)
+            .padding(.horizontal, 10)
+            .glassPlatter(Capsule(), tint: tint)
+            .contentShape(Capsule())
+    }
+
+    /// One choice in a row of choices (All / Mentions, Top / Latest / People).
+    func glassChip(selected: Bool) -> some View {
+        font(.system(size: 13, weight: .semibold))
+            .foregroundStyle(selected ? Color.white : Color.white.opacity(0.75))
+            .lineLimit(1)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 6)
+            .glassPlatter(Capsule(), tint: selected ? .accentColor : nil)
+            // The capsule stays small; the finger gets more (HIG: 28 pt at least).
+            .frame(minHeight: 36)
+            .contentShape(Rectangle())
+    }
+}
