@@ -95,6 +95,8 @@ struct WatchRootView: View {
     /// own the crown) exactly while it is the last element of this path.
     @StateObject private var nav = Navigator()
     @ObservedObject private var launchTarget = LaunchTarget.shared
+    /// Held, not observed: only `ScreenGlow` redraws when loading starts or stops.
+    @State private var glow = LoadingGlow()
 
     /// Waits for the session: a cold start from the watch face gets here before it is read.
     private func openRequestedScreen() {
@@ -127,6 +129,10 @@ struct WatchRootView: View {
             } else {
                 NavigationStack { OnboardingView() }
             }
+            // The loading rim: one layer on the glass, above every push, pop and page swipe
+            // and below the media viewer.
+            ScreenGlow(glow: glow)
+                .zIndex(1)
             // Media is an overlay, not a cover: a watchOS cover is always opaque, so
             // the swipe-down could never reveal the feed. The viewer's own background
             // fades from black to clear while it is dragged (and back on release).
@@ -183,6 +189,7 @@ struct WatchRootView: View {
                     .allowsHitTesting(false)
             }
         }
+        .environment(\.loadingGlow, glow)
         .animation(.easeInOut(duration: 0.2), value: app.sessionExpired)
         .onOpenURL { url in
             if url.scheme == "perch", url.host == "notifications" { launchTarget.openNotifications = true }
@@ -437,8 +444,8 @@ struct RootPager: View {
     @AppStorage(PerchSettings.homeKind) private var kindRaw = HomeKind.forYou.rawValue
     @AppStorage(PerchSettings.autoRefreshOnOpen) private var autoRefreshOnOpen = true
 
-    /// The two feeds' lists live here (not in the pages) so the edge glow can read
-    /// them directly.
+    /// The two feeds' lists live here (not in the pages): one refresh covers both and the
+    /// edge glow reports both.
     @StateObject private var forYou = PagedList<TimelineItem>(maxItems: 200, fetch: { _ in ([], nil, nil) })
     @StateObject private var following = PagedList<TimelineItem>(maxItems: 200, fetch: { _ in ([], nil, nil) })
     @State private var didStart = false
@@ -469,9 +476,9 @@ struct RootPager: View {
         }
         .tabViewStyle(.page(indexDisplayMode: .never))
         .background(Color.black)
-        // One glow for the whole pager (not per page), so a refresh that is
-        // still running stays visible after swiping to the other feed or the menu.
-        .overlay { RootGlow(forYou: forYou, following: following) }
+        // Reported for the whole pager (not per page), so a refresh that is still running
+        // stays visible after swiping to the other feed or the menu.
+        .reportsLoading(forYou.isRefreshing || following.isRefreshing)
         // The refresh status pill, also pager-wide: inside a page it slid away with
         // that page while the refresh it described was still running.
         .overlay(alignment: .bottom) {

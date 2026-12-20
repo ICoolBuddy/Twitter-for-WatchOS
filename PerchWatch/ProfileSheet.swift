@@ -25,6 +25,11 @@ struct ProfileSheet: View {
     @Environment(\.dismiss) private var dismiss
     @ObservedObject private var presenter = MediaPresenter.shared
     @State private var path: [Route] = []
+    /// The sheet covers the app's own rim, so it has one of its own, above its stack.
+    @StateObject private var glow = LoadingGlow()
+    /// Nothing can be drawn above a system sheet while it slides up, so the rim waits for
+    /// the sheet to stand still instead of riding in with it.
+    @State private var settled = false
 
     var body: some View {
         ZStack {
@@ -66,7 +71,14 @@ struct ProfileSheet: View {
                 }
             }
 
+            if settled { ScreenGlow(glow: glow).transition(.opacity) }
+
             MediaHost()
+        }
+        .environment(\.loadingGlow, glow)
+        .task {
+            try? await Task.sleep(for: .milliseconds(450))
+            withAnimation(.easeOut(duration: 0.25)) { settled = true }
         }
         .mediaCover(inSheet: true)
         ._statusBarHidden(presenter.target != nil)
@@ -168,9 +180,7 @@ struct ProfileContent: View {
         .background(Color.black)
         .task(id: app.activeAccountId) { await start(force: started) }
         .postPresentation(profile: $otherProfile, media: $mediaTarget)
-        .overlay {
-            EdgeGlow(loading: loadingProfile || list.isRefreshing || list.phase == .loading)
-        }
+        .reportsLoading(loadingProfile || list.isRefreshing || list.phase == .loading)
         // crown-lab measurement hook (DEBUG only): `probe.profile`.
         .crownProbe("profile")
     }

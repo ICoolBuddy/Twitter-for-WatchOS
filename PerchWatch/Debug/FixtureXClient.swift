@@ -138,6 +138,9 @@ struct FixtureXClient: XClient {
     // crown-lab: Likes / Bookmarks serve the home posts so the pushed lists are long
     // enough to scroll (an empty list cannot show whether the crown reached it).
     func likes(userId: String, cursor: String?) async throws -> TimelinePage {
+        // `-PerchFixtureDelay 4`: long enough to look at the loading state.
+        let delay = UserDefaults.standard.double(forKey: "PerchFixtureDelay")
+        if delay > 0 { try? await Task.sleep(for: .seconds(delay)) }
         guard cursor == nil else { return TimelinePage(items: [], topCursor: nil, bottomCursor: nil) }
         return TimelinePage(items: library.home.items, topCursor: nil, bottomCursor: nil)
     }

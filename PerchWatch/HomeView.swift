@@ -19,7 +19,7 @@ struct HomeView: View {
     @EnvironmentObject private var app: AppModel
     @AppStorage(PerchSettings.autoRefreshOnOpen) private var autoRefreshOnOpen = true
 
-    /// Owned by `RootPager`, which also draws the edge glow from it.
+    /// Owned by `RootPager`, which also reports its refreshes to the edge glow.
     @ObservedObject var list: PagedList<TimelineItem>
     /// Where the reader was (impressions + debug evidence), owned by `RootPager`.
     let place: FeedPlace
@@ -80,8 +80,8 @@ struct HomeView: View {
                     .accessibilityValue(placeDebug)
             }
             #endif
-            // The edge glow is drawn by `RootGlow` straight from the lists; pulling
-            // or turning the crown only triggers the refresh.
+            // The edge glow is drawn by `ScreenGlow`, above the navigation; pulling or
+            // turning the crown only triggers the refresh.
             // The status pill lives on the pager (RootPager), so it stays on screen
             // while the reader swipes between feeds; this screen only owns the
             // pull/crown gesture and the top arrow.
@@ -345,17 +345,59 @@ final class FeedActivity: ObservableObject {
     }
 }
 
-/// The pager-wide glow, read straight from the two feed lists (the source of truth,
-/// no mirror). It pulses only while a feed *refreshes* (pull, crown, on open, account
-/// switch); loading older posts at the bottom has its own spinner. A refresh still
-/// running after a swipe stays visible on every page.
-struct RootGlow: View {
-    @ObservedObject var forYou: PagedList<TimelineItem>
-    @ObservedObject var following: PagedList<TimelineItem>
+/// Who is loading right now, for one layer of the screen (the app, or a sheet over it).
+/// Screens only report; `ScreenGlow` draws. Nothing but that layer observes this, so a
+/// report never re-renders a list.
+final class LoadingGlow: ObservableObject {
+    @Published private(set) var isOn = false
+    private var sources: Set<UUID> = []
 
-    var body: some View {
-        EdgeGlow(loading: forYou.isRefreshing || following.isRefreshing)
+    func set(_ source: UUID, loading: Bool) {
+        if loading { sources.insert(source) } else { sources.remove(source) }
+        if isOn != !sources.isEmpty { isOn = !sources.isEmpty }
     }
+}
+
+private struct LoadingGlowKey: EnvironmentKey {
+    static let defaultValue = LoadingGlow()
+}
+
+extension EnvironmentValues {
+    /// A plain value on purpose (not an `EnvironmentObject`): reporters do not observe it.
+    var loadingGlow: LoadingGlow {
+        get { self[LoadingGlowKey.self] }
+        set { self[LoadingGlowKey.self] = newValue }
+    }
+}
+
+private struct ReportsLoading: ViewModifier {
+    let loading: Bool
+    @Environment(\.loadingGlow) private var glow
+    @State private var source = UUID()
+    /// A covered screen (something was pushed over it) does not light the rim of the
+    /// screen on top, also when its own load starts or ends while it is covered.
+    @State private var visible = false
+
+    func body(content: Content) -> some View {
+        content
+            .onAppear { visible = true; glow.set(source, loading: loading) }
+            .onDisappear { visible = false; glow.set(source, loading: false) }
+            .onChange(of: loading) { _, now in if visible { glow.set(source, loading: now) } }
+    }
+}
+
+extension View {
+    /// This screen is fetching its first page or refreshing: light the display's rim.
+    /// Loading older posts at the bottom has its own spinner.
+    func reportsLoading(_ loading: Bool) -> some View { modifier(ReportsLoading(loading: loading)) }
+}
+
+/// The one place the rim is drawn: above the navigation stack, fixed to the display. Drawn
+/// inside each screen it slid in and out with that screen (owner, 2026-12-20).
+struct ScreenGlow: View {
+    @ObservedObject var glow: LoadingGlow
+
+    var body: some View { EdgeGlow(loading: glow.isOn) }
 }
 
 /// Corner radius of the watch display, so the glow follows the screen edge
@@ -394,19 +436,19 @@ struct EdgeGlow: View {
             GlowShape()
                 .opacity(opacity(at: context.date))
         }
+        // Fades in and out where it is. Scoped to the opacity: an unscoped animation also
+        // animated layout, which made the ring shrink and grow on a cold start.
+        .animation(.easeOut(duration: 0.25)) { $0.opacity(loading ? 1 : 0) }
         .ignoresSafeArea()
         .allowsHitTesting(false)
         .accessibilityHidden(true)
     }
 
     private func opacity(at date: Date) -> Double {
-        if loading {
-            if reduceMotion { return 0.6 }
-            let phase = date.timeIntervalSinceReferenceDate
-                .truncatingRemainder(dividingBy: Self.period) / Self.period
-            return 0.25 + 0.55 * (0.5 - 0.5 * cos(phase * 2 * .pi))
-        }
-        return 0
+        if reduceMotion { return 0.6 }
+        let phase = date.timeIntervalSinceReferenceDate
+            .truncatingRemainder(dividingBy: Self.period) / Self.period
+        return 0.25 + 0.55 * (0.5 - 0.5 * cos(phase * 2 * .pi))
     }
 }
 

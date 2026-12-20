@@ -862,6 +862,20 @@ final class CrownRoutingTests: XCTestCase {
         }
     }
 
+    /// SHOT4: the loading rim while Likes is pushed and popped: it must stay on the
+    /// display's edge while the screen under it slides.
+    func test55_glowStaysPut() {
+        guard Self.selected("SHOT4") else { return }
+        launch(extra: ["-PerchFixtureDelay", "6"])
+        guard tap("chrome.menuToggle") else { XCTFail("no menu button"); return }
+        settle()
+        guard slowScrollTap("menu.likes", label: "Likes", fromTop: false) else { XCTFail("no Likes row"); return }
+        for i in 0..<8 { shot("40-glow-push-\(i)") }
+        XCTAssertTrue(probe("likes").waitForExistence(timeout: 10))
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.10, dy: 0.11)).tap()
+        for i in 0..<5 { shot("41-glow-pop-\(i)") }
+    }
+
     /// SHOT2: screenshots of a pushed screen's toolbar (the "old glass back shows"
     /// report) and of a profile sheet.
     func test44_navBarShots() {
@@ -983,11 +997,12 @@ final class CrownRoutingTests: XCTestCase {
 
     // MARK: Launch
 
-    private func launch(first: String? = nil) {
+    private func launch(first: String? = nil, extra: [String] = []) {
         let app = XCUIApplication()
         app.launchArguments = ["-PerchFixtures", "YES", "-homeKind", "forYou",
                                "-crownVariant", Self.variant]
         if let first { app.launchArguments += ["-PerchFixtureFirst", first] }
+        app.launchArguments += extra
         let launchedAt = Date()
         app.launch()
         self.app = app
@@ -1139,7 +1154,7 @@ final class CrownRoutingTests: XCTestCase {
     private func slowScrollTap(_ identifier: String, label: String? = nil, fromTop: Bool = true) -> Bool {
         if fromTop { app.swipeDown(); app.swipeDown(); settle() }
         let query = NSPredicate(format: "identifier == %@ OR label == %@", identifier, label ?? identifier)
-        for _ in 0..<12 {
+        for _ in 0..<32 {
             let screen = app.frame
             for c in app.descendants(matching: .any).matching(query).allElementsBoundByIndex where c.exists {
                 let f = c.frame
