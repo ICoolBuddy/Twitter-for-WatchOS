@@ -558,7 +558,7 @@ struct PostActionRow: View {
 struct PostSeparator: View {
     var body: some View {
         Rectangle()
-            .fill(Color.white.opacity(0.15))
+            .fill(Color.primary.opacity(0.15))
             .frame(height: 0.5)
     }
 }

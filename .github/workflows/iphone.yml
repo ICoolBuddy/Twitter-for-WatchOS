@@ -1,0 +1,95 @@
+name: iPhone screens
+
+# Builds the iPhone app for the simulator, runs PerchUITests on fixture data and uploads
+# every screenshot the tests keep.
+on:
+  push:
+    branches: ["release-1.0", "ios/**"]
+    paths-ignore: ["docs/**", "**/*.md"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: iphone-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  iphone:
+    runs-on: macos-26
+    timeout-minutes: 60
+    env:
+      XCODE_APP: /Applications/Xcode_26.6.app
+    steps:
+      - uses: actions/checkout@v6
+      - name: Select Xcode
+        run: |
+          [ -d "$XCODE_APP" ] || XCODE_APP=$(ls -d /Applications/Xcode_*.app | sort -V | tail -1)
+          sudo xcode-select -s "$XCODE_APP/Contents/Developer"
+          xcodebuild -version
+      - name: Generate project
+        run: brew install xcodegen && xcodegen generate
+      - name: Pick an iPhone simulator
+        id: sim
+        run: |
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import json, re, subprocess, sys
+          d = json.loads(subprocess.check_output(["xcrun", "simctl", "list", "devices", "available", "-j"]))["devices"]
+          best = []
+          for rt, devs in d.items():
+              m = re.search(r"iOS-(\d+)-(\d+)", rt)
+              if not m: continue
+              for x in devs:
+                  if x["name"].startswith("iPhone"):
+                      # The owner's phone is a 15 Pro: same 393 pt width as 16 / 15 Pro.
+                      rank = {"iPhone 15 Pro": 3, "iPhone 16": 2, "iPhone 17 Pro": 1}.get(x["name"], 0)
+                      best.append(((int(m[1]), int(m[2])), rank, x["name"], x["udid"]))
+          best.sort()
+          v, _, name, udid = best[-1]
+          print(f"{name} iOS {v}", file=sys.stderr)
+          print(f"udid={udid}")
+          PY
+      - name: Build
+        run: |
+          mkdir -p build
+          xcodebuild build-for-testing -project Perch.xcodeproj -scheme PerchPhoneUI -configuration Debug \
+            -destination "platform=iOS Simulator,id=${{ steps.sim.outputs.udid }}" \
+            -derivedDataPath build/dd -skipPackagePluginValidation CODE_SIGNING_ALLOWED=NO > build/build.log 2>&1 || {
+              grep -E 'error: ' build/build.log | sort -u | head -80; tail -20 build/build.log; exit 1; }
+          grep -E 'Perch/.*warning: ' build/build.log | sort -u | head -40 || true
+      - name: UI tests
+        id: tests
+        run: |
+          set +e
+          xcodebuild test-without-building -project Perch.xcodeproj -scheme PerchPhoneUI -configuration Debug \
+            -destination "platform=iOS Simulator,id=${{ steps.sim.outputs.udid }}" \
+            -derivedDataPath build/dd -resultBundlePath build/result.xcresult > build/test.log 2>&1
+          S=$?
+          grep -E "Test Case .*(passed|failed)|error: |Executed" build/test.log | tail -60
+          exit $S
+      - name: Export screenshots
+        if: always()
+        run: |
+          mkdir -p shots && xcrun xcresulttool export attachments --path build/result.xcresult --output-path raw || exit 0
+          python3 - <<'PY'
+          import json, re, shutil
+          for t in json.load(open("raw/manifest.json")):
+              for a in t["attachments"]:
+                  n = re.sub(r"_\d+_[0-9A-F-]{36}(?=\.)", "", a["suggestedHumanReadableName"])
+                  shutil.copy("raw/" + a["exportedFileName"], "shots/" + n)
+          PY
+          sips -Z 1200 shots/*.png > /dev/null 2>&1 || true
+          ls shots
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: iphone-screens
+          path: shots
+          retention-days: 14
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: iphone-logs
+          path: build/*.log
+          retention-days: 7

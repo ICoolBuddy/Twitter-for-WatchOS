@@ -18,12 +18,12 @@ struct Skeleton: View {
 
     var body: some View {
         RoundedRectangle(cornerRadius: corner, style: .continuous)
-            .fill(Color.white.opacity(0.07))
+            .fill(Color.primary.opacity(0.07))
             .overlay {
                 if animated {
                     GeometryReader { geo in
                         LinearGradient(
-                            colors: [.clear, Color.white.opacity(0.10), .clear],
+                            colors: [.clear, Color.primary.opacity(0.10), .clear],
                             startPoint: .leading,
                             endPoint: .trailing
                         )

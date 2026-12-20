@@ -218,3 +218,15 @@ struct ManualLoginView: View {
         .navigationTitle("Paste cookies")
     }
 }
+
+extension AppModel.LoginOutcome {
+    /// What the login sheet shows; nil = verified, close the sheet.
+    var message: String? {
+        switch self {
+        case .verified: return nil
+        case .rejected: return "X didn't accept that login. Please try again."
+        case .unverified:
+            return "You're logged in, but X couldn't confirm it yet. Perch will check again by itself; you can close this."
+        }
+    }
+}
