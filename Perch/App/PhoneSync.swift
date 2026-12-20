@@ -11,6 +11,21 @@ enum SyncStatus: Equatable {
     case failed(String)
 }
 
+/// The state of the link between this iPhone and the Watch, derived from the
+/// WatchConnectivity session and the last receipt rather than from a send attempt.
+enum WatchLinkState: Equatable {
+    /// WatchConnectivity is not available on this device.
+    case unsupported
+    /// No Apple Watch is paired with this iPhone.
+    case noWatch
+    /// Paired, but Perch is not installed on the Watch.
+    case appNotInstalled
+    /// Linked, but the Watch has not confirmed the latest state yet.
+    case waiting
+    /// The Watch confirmed the latest state this installation sent.
+    case upToDate
+}
+
 /// iPhone side of WatchConnectivity: pushes accounts, endpoint config and transaction
 /// material to the Watch, and answers the Watch's sync requests.
 ///
@@ -35,6 +50,68 @@ final class PhoneSync: NSObject, ObservableObject, SyncChannel {
     /// report what it *sent*, which is how a permanently stale Watch went unnoticed.
     @Published private(set) var lastAckSeq: UInt64 = 0
     @Published private(set) var lastAckAt: Date?
+
+    // MARK: Link state (derived, read-only)
+
+    /// System state of the Watch connection, refreshed whenever WatchConnectivity
+    /// reports a change. `isPaired` and `isWatchAppInstalled` are only meaningful on an
+    /// activated session, so `refreshLinkState` clears them while it is inactive.
+    @Published private(set) var isSupported = WCSession.isSupported()
+    @Published private(set) var isActivated = false
+    @Published private(set) var isPaired = false
+    @Published private(set) var isWatchAppInstalled = false
+
+    /// The Watch confirmed the newest payload this installation sent.
+    var isConfirmed: Bool {
+        guard lastSentSeq > 0, lastAckSeq > 0, lastAckAt != nil else { return false }
+        return lastAckSeq >= lastSentSeq
+    }
+
+    /// What the Watch screen shows: the real link, not what the last attempt said.
+    var linkState: WatchLinkState {
+        #if DEBUG
+        if let overridden = Self.debugLinkStateOverride { return overridden }
+        #endif
+        if !isSupported { return .unsupported }
+        // Still activating (or temporarily inactive): the Watch may be right there.
+        if !isActivated { return .waiting }
+        if !isPaired { return .noWatch }
+        if !isWatchAppInstalled { return .appNotInstalled }
+        return isConfirmed ? .upToDate : .waiting
+    }
+
+    /// Re-reads pairing and install state. Never sends anything.
+    func refreshLinkState() {
+        guard let session else {
+            if isSupported { isSupported = false }
+            if isActivated { isActivated = false }
+            return
+        }
+        if !isSupported { isSupported = true }
+        let active = session.activationState == .activated
+        if isActivated != active { isActivated = active }
+        // Reading these on an inactive session is not defined; keep "not linked" until
+        // the session reports that it is activated again.
+        let paired = active && session.isPaired
+        if isPaired != paired { isPaired = paired }
+        let installed = active && session.isWatchAppInstalled
+        if isWatchAppInstalled != installed { isWatchAppInstalled = installed }
+    }
+
+    #if DEBUG
+    /// UI-test hook: `-PerchWatchLink unsupported|noWatch|appNotInstalled|waiting|upToDate`.
+    private static var debugLinkStateOverride: WatchLinkState? {
+        guard let raw = UserDefaults.standard.string(forKey: "PerchWatchLink") else { return nil }
+        switch raw.lowercased() {
+        case "unsupported": return .unsupported
+        case "nowatch", "no-watch": return .noWatch
+        case "appnotinstalled", "app-missing": return .appNotInstalled
+        case "waiting": return .waiting
+        case "uptodate", "up-to-date": return .upToDate
+        default: return nil
+        }
+    }
+    #endif
 
     var messageErrorText: String? {
         guard let messageError else { return nil }
@@ -118,6 +195,7 @@ final class PhoneSync: NSObject, ObservableObject, SyncChannel {
     func start() {
         guard !started else { return }
         started = true
+        refreshLinkState()
         guard let session else { status = .unavailable("WatchConnectivity unsupported"); return }
         session.delegate = self
         session.activate()
@@ -301,6 +379,7 @@ final class PhoneSync: NSObject, ObservableObject, SyncChannel {
 extension PhoneSync: WCSessionDelegate {
     nonisolated func session(_ session: WCSession, activationDidCompleteWith activationState: WCSessionActivationState, error: Error?) {
         Task { @MainActor in
+            self.refreshLinkState()
             if activationState == .activated {
                 if AppModel.shared.isLoggedIn { self.syncNow() }
             } else {
@@ -309,14 +388,18 @@ extension PhoneSync: WCSessionDelegate {
         }
     }
 
-    nonisolated func sessionDidBecomeInactive(_ session: WCSession) {}
+    nonisolated func sessionDidBecomeInactive(_ session: WCSession) {
+        Task { @MainActor in self.refreshLinkState() }
+    }
 
     nonisolated func sessionDidDeactivate(_ session: WCSession) {
         session.activate()
+        Task { @MainActor in self.refreshLinkState() }
     }
 
     nonisolated func sessionWatchStateDidChange(_ session: WCSession) {
         Task { @MainActor in
+            self.refreshLinkState()
             if session.isWatchAppInstalled, AppModel.shared.isLoggedIn { self.syncNow() }
         }
     }
