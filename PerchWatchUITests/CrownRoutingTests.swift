@@ -1093,8 +1093,13 @@ final class CrownRoutingTests: XCTestCase {
                 report("S38", i + 1, "BLOCKED", note: "Notifications did not open"); continue
             }
             Thread.sleep(forTimeInterval: 14)
+            // The probe only republishes when the list moves: without this scroll it still
+            // showed the numbers from before the movement ("n2"), which proved nothing.
+            app.swipeUp()
+            settle()
             let raw = read("notifications")?.raw ?? "-"
-            let ok = raw.contains(["cancel", "crownback"].contains(how) ? "fires0" : "fires1")
+            let played = raw.contains(how.hasPrefix("crown") ? "mo26" : how == "cancel" ? "mo40" : "mo42")
+            let ok = played && raw.contains(["cancel", "crownback"].contains(how) ? "fires0" : "fires1")
             report("S38", i + 1, ok ? "MOVED" : "BLOCKED", note: "\(ok ? "" : "BUG ")\(how): \(raw.prefix(300))")
             XCTAssertTrue(ok)
             app.terminate()
