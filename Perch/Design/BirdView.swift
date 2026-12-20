@@ -55,7 +55,7 @@ struct BirdView: View {
                 p.curve((908, 386), (906, 394), (896, 398))
                 p.curve((866, 412), (826, 420), (780, 420))
             }
-            .fill(Theme.amber)
+            .fill(Theme.beak)
             Art { p in
                 p.move(to: (148, 452))
                 p.curve((142, 436), (156, 424), (172, 430))
@@ -128,16 +128,17 @@ struct BirdView: View {
     }
 }
 
-/// The bird on its sky, for places that sit on a plain background.
-struct BirdBadge: View {
+/// The bird sitting on the edge of what is below it: the frame ends at its feet, so a
+/// view placed directly underneath is what it stands on.
+struct PerchedBird: View {
     var mood: BirdView.Mood = .happy
-    var size: CGFloat = 132
+    var size: CGFloat = 120
 
+    /// The bird's body spans y 196–790 of the drawing's 1024.
     var body: some View {
-        BirdView(mood: mood)
-            .padding(size * 0.06)
+        BirdView(mood: mood, showsBranch: false)
             .frame(width: size, height: size)
-            .background(Theme.skyGradient, in: Circle())
-            .clipShape(Circle())
+            .offset(y: size * (1024 - 788) / 1024)
+            .frame(width: size, height: size * 0.62, alignment: .bottom)
     }
 }

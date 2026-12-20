@@ -155,7 +155,7 @@ struct LoginWebView: UIViewRepresentable {
             guard let auth = value("auth_token"), let ct0 = value("ct0") else {
                 candidateCookie = nil
                 candidateSince = nil
-                parent.status = "Log in to X normally (2FA works). Perch picks up the session automatically."
+                parent.status = "Log in as you always do. This page closes by itself."
                 return
             }
             let creds = XCredentials(authToken: auth, ct0: ct0, twid: value("twid"))
@@ -235,7 +235,7 @@ struct LoginSheet: View {
                     .foregroundStyle(.orange)
                     .fixedSize(horizontal: false, vertical: true)
                 Button("Try again", action: retry)
-                    .buttonStyle(.bordered)
+                    .quietAction()
                     .disabled(verifying)
             }
         }
