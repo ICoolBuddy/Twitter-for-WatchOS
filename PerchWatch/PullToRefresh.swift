@@ -49,8 +49,6 @@ struct PullToRefresh: ViewModifier {
     @State private var tracker = OverscrollTracker()
     @State private var pull = PullState()
     @Environment(\.loadingGlow) private var glow
-    /// A finger is dragging. A gesture state, so a drag the system takes over lets go too.
-    @GestureState private var dragging = false
     @State private var idleTask: Task<Void, Never>?
     @State private var decayTask: Task<Void, Never>?
 
@@ -73,14 +71,8 @@ struct PullToRefresh: ViewModifier {
                 update(overscroll)
             }
             .onScrollPhaseChange { _, phase in phaseChanged(phase) }
-            // watchOS reports a finger and the crown with the same scroll phases, but only a
-            // finger drags. Simultaneous: the list and the pager get the drag as before.
-            .simultaneousGesture(DragGesture(minimumDistance: 4).updating($dragging) { _, state, _ in state = true })
-            .onChange(of: dragging) { _, on in
-                tracker.touching = on
-                if on { tracker.touched = Date(); tracker.touches += 1 }
-                if on, tracker.interacting { becomeFinger() }
-            }
+            // No drag gesture here to tell a finger from the crown, not even a simultaneous
+            // one: with it the list no longer followed the finger (measured 2026-12-20).
             #if DEBUG
             .task { await playPull() }
             #endif
@@ -116,8 +108,6 @@ struct PullToRefresh: ViewModifier {
             tracker.fromTop = !tracker.below && tracker.last >= -20
                 && Date().timeIntervalSince(tracker.arrived) > Self.arrivalPause
             tracker.finger = false
-            // The drag may be noticed a moment before the list moves.
-            if tracker.touching || Date().timeIntervalSince(tracker.touched) < 0.3 { becomeFinger() }
         }
         if phase == .interacting, !tracker.interacting { tracker.peak = tracker.crown; tracker.sprung = nil }
         if phase != .interacting, tracker.interacting, !tracker.finger, tracker.crown < tracker.peak,
@@ -128,6 +118,7 @@ struct PullToRefresh: ViewModifier {
             tracker.crown = tracker.peak
             tracker.ready = tracker.crown >= Self.crownThreshold
         }
+        if phase != .interacting { tracker.crown = min(tracker.crown, Self.crownThreshold) }
         tracker.interacting = phase == .interacting
         // Do NOT zero the crown travel here: watchOS reports a crown turn as
         // `.interacting` too, and this reset (once per turn) is why ten turns
@@ -165,7 +156,7 @@ struct PullToRefresh: ViewModifier {
         if t.interacting { PerchTrace.iaFrames += 1 }
         if isRefreshing { PerchTrace.rFrames += 1 }
         PerchTrace.refresh = String(
-            format: "ph%@ n%d mo%.1f o%.1f l%.1f c%.1f mx%.1f ia%d f%d r%d fires%d acc%d iaf%d rf%d ff%d z%d fg%d dg%d",
+            format: "ph%@ n%d mo%.1f o%.1f l%.1f c%.1f mx%.1f ia%d f%d r%d fires%d acc%d iaf%d rf%d ff%d z%d fg%d",
                                     PerchTrace.phases, PerchTrace.updates, Double(PerchTrace.maxOverscroll),
                                     Double(overscroll), Double(t.last),
                                     Double(t.crown),
@@ -174,7 +165,7 @@ struct PullToRefresh: ViewModifier {
                                     isRefreshing ? 1 : 0, PerchTrace.fires,
                                     PerchTrace.acc, PerchTrace.iaFrames, PerchTrace.rFrames,
                                     PerchTrace.firedFrames, PerchTrace.zeroed,
-                                    t.finger ? 1 : 0, t.touches)
+                                    t.finger ? 1 : 0)
         #endif
         // A refresh started: the list springs back, and those frames must not
         // bring the arrow back, or it would sit there until the next scroll.
@@ -206,7 +197,9 @@ struct PullToRefresh: ViewModifier {
             // at once are a fling whose phase has not arrived yet.
             let delta = overscroll - t.last
             if delta > 0, !isRefreshing, t.interacting ? t.fromTop : delta <= 8 {
-                t.crown = min(Self.crownThreshold, t.crown + delta)
+                // Not capped during a movement, so going back takes off exactly what was added
+                // and the rim stays with the finger.
+                t.crown += delta
                 t.peak = t.crown
                 t.peakAt = Date()
                 t.sprung = nil
@@ -237,7 +230,7 @@ struct PullToRefresh: ViewModifier {
             return
         }
 
-        // The crown (or a finger in its first few points): the travel adds up over turns. The
+        // The crown, or a finger that has not gone further than a crown turn can: the travel adds up over turns. The
         // refresh starts when the turn ends (`phaseChanged`); until then it can be turned back.
         let progress = min(1, t.crown / Self.crownThreshold)
         if progress >= 1 { setReady(true) } else if progress < Self.reopens { setReady(false) }
@@ -314,10 +307,8 @@ struct PullToRefresh: ViewModifier {
             phaseChanged(.idle)
             return
         }
-        tracker.touching = true
         phaseChanged(.interacting)
-        await move([0, 28, 8, 34, 4, 40, 33, 40, 14, how == "cancel" ? 22 : 42])
-        tracker.touching = false
+        await move([0, 28, 8, 34, 4, 41, 33, 41, 14, how == "cancel" ? 22 : 42])
         phaseChanged(.decelerating)
         update(0)
         phaseChanged(.idle)
@@ -540,10 +531,6 @@ private final class OverscrollTracker {
     var peak: CGFloat = 0
     var peakAt = Date.distantPast
     var sprung: Date?
-    /// The drag gesture is on, when it last began, and how often it did (for the tests).
-    var touching = false
-    var touched = Date.distantPast
-    var touches = 0
     /// A refresh was fired from this pull: ignore the spring-back frames.
     var fired = false
     /// The list is coasting after a finger release (momentum). Never a pull.

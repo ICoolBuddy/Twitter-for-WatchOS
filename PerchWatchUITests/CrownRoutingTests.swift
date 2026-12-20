@@ -1098,7 +1098,7 @@ final class CrownRoutingTests: XCTestCase {
             app.swipeUp()
             settle()
             let raw = read("notifications")?.raw ?? "-"
-            let played = raw.contains(how.hasPrefix("crown") ? "mo26" : how == "cancel" ? "mo40" : "mo42")
+            let played = raw.contains(how.hasPrefix("crown") ? "mo26" : how == "cancel" ? "mo41" : "mo42")
             let ok = played && raw.contains(["cancel", "crownback"].contains(how) ? "fires0" : "fires1")
             report("S38", i + 1, ok ? "MOVED" : "BLOCKED", note: "\(ok ? "" : "BUG ")\(how): \(raw.prefix(300))")
             XCTAssertTrue(ok)
