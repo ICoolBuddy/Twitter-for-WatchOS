@@ -89,7 +89,13 @@ enum OfflineCache {
     /// Logout: cached threads/profiles of every account belong to the old session.
     static func clear() {
         guard let dir = directory else { return }
-        DiskWriter.queue.async { try? FileManager.default.removeItem(at: dir) }
+        DiskWriter.queue.async {
+            let fm = FileManager.default
+            try? fm.removeItem(at: dir)
+            // `directory` is resolved once per launch: without the folder every save after
+            // the next login failed silently until the app was relaunched.
+            try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        }
     }
 
     /// Older builds downloaded videos into `Caches/perch-video` and never deleted

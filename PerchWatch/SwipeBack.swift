@@ -25,10 +25,6 @@ struct SwipeBack: ViewModifier {
     /// fall back to `dismiss()`.
     @Environment(\.popScreen) private var popScreen
     var enabled = true
-    /// An explicit pop, for a destination that is not a `Route` (the saved-post detail
-    /// is item-based: popping it means clearing the item, not `nav.back()`).
-    var onPop: (() -> Void)?
-
 
     /// The settled offset (0 except for the frame that starts a settle animation).
     @State private var offsetX: CGFloat = 0
@@ -67,7 +63,7 @@ struct SwipeBack: ViewModifier {
                             // away from where the finger left it; snapping back to rest
                             // first read as a bounce.
                             offsetX = dx
-                            if let pop = onPop ?? popScreen {
+                            if let pop = popScreen {
                                 pop()
                                 // If the pop did not go through, never leave the screen
                                 // shifted with black beside it.
@@ -112,7 +108,7 @@ struct SwipeBack: ViewModifier {
 }
 
 extension View {
-    func swipeBack(enabled: Bool = true, onPop: (() -> Void)? = nil) -> some View {
-        modifier(SwipeBack(enabled: enabled, onPop: onPop))
+    func swipeBack(enabled: Bool = true) -> some View {
+        modifier(SwipeBack(enabled: enabled))
     }
 }

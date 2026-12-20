@@ -7,8 +7,8 @@ import XKit
 /// Periodic background refresh + watch-face complication updates.
 ///
 /// `PerchWatchApp` asks watchOS for a wake-up roughly every 30 minutes and
-/// calls `handle()` from `.backgroundTask(.appRefresh)`. The handler always
-/// asks for the next wake-up again, also when it bails out early.
+/// calls `handle()` from the app delegate. The handler asks for the next wake-up before it
+/// does anything else.
 enum BackgroundRefresh {
     /// Preferred interval between background runs (watchOS decides the exact time).
     static let interval: TimeInterval = 30 * 60
@@ -34,23 +34,14 @@ enum BackgroundRefresh {
     /// still reschedule.
     @MainActor
     static func handle() async {
+        // First, not last: a run that is cut short (or killed) must not be the last one.
+        schedule()
         let app = AppModel.shared
         // A background launch may run before AppModel's first `reloadState()`
         // Task has finished, so make sure the session/account state is loaded.
         await app.reloadState()
-        guard app.canBrowse else {
-            schedule()
-            return
-        }
-        guard !ProcessInfo.processInfo.isLowPowerModeEnabled else {
-            schedule()
-            return
-        }
-
-        await withTimeBudget {
-            await refresh()
-        }
-        schedule()
+        guard app.canBrowse, !ProcessInfo.processInfo.isLowPowerModeEnabled else { return }
+        await withTimeBudget { await refresh() }
     }
 
     @MainActor
@@ -61,48 +52,71 @@ enum BackgroundRefresh {
         let scope = TimelineCacheScope.home(account: app.activeAccountId ?? "none", kind: kind)
 
         var newest: XTweet?
+        var warm: [XTweet] = []
         if let page = try? await app.client.homeTimeline(kind, cursor: nil) {
             guard !Task.isCancelled else { return }
             // Merge above the cache: replacing it with one page used to drop every
             // page the reader had below.
-            let cached = TimelineDiskCache.load(scope)
+            let cached = await TimelineDiskCache.loadAsync(scope)
+            guard !Task.isCancelled else { return }
             var seen = Set<String>()
             let merged = (page.items.filter { !$0.isFiller } + cached)
                 .filter { seen.insert($0.id).inserted }
             TimelineDiskCache.save(Array(merged.prefix(80)), scope: scope)
             let tweets = page.items.flatMap(\.tweets)
             newest = tweets.first { !$0.isTombstone }
-            // Warm what the feed shows first, off this budget: the wake-up must not
-            // wait for image decodes (the old `.value` await was unbounded).
-            let warm = Array(page.items.displayTweets.prefix(8))
-            Task { _ = await ImageLoader.shared.prefetchFeed(warm).value }
-        } else {
-            // Offline: keep the complication useful with the last cached post.
-            newest = TimelineDiskCache.load(scope).flatMap(\.tweets).first { !$0.isTombstone }
+            warm = Array(page.items.displayTweets.prefix(8))
         }
+        // Offline, `newest` stays nil and the publisher uses the last cached post.
         guard !Task.isCancelled else { return }
 
         await app.refreshBadge(force: true)
         guard !Task.isCancelled else { return }
-        ComplicationPublisher.publish(newest: newest)
+        await UnreadAlerts.update(unread: app.badge.notifications)
+        await ComplicationPublisher.publish(newest: newest)
+        guard !Task.isCancelled, !warm.isEmpty else { return }
+        // Last, with whatever is left of the budget: the images the feed opens on.
+        let images = ImageLoader.shared.prefetchFeed(warm)
+        await withTaskCancellationHandler { await images.value } onCancel: { images.cancel() }
     }
 
-    /// Run `operation`, but return after `timeBudget` seconds even if it has not
-    /// finished. The old version awaited every group child at scope exit, so the
-    /// "budget" never bounded anything (a slow network could hold the wake-up open
-    /// until watchOS killed it).
-    private static func withTimeBudget(_ operation: @escaping @Sendable () async -> Void) async {
+    /// Runs `operation`, but returns after `timeBudget` seconds even when it ignores its
+    /// cancellation. A task group cannot do that (it waits for every child when it ends),
+    /// so whichever side finishes first resumes the caller, once.
+    @MainActor
+    private static func withTimeBudget(_ operation: @escaping @MainActor () async -> Void) async {
         let work = Task { await operation() }
-        await withTaskGroup(of: Void.self) { group in
-            group.addTask { _ = await work.value }
-            group.addTask {
+        running = work
+        defer { running = nil }
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            let once = Once { continuation.resume() }
+            let timer = Task { @MainActor in
                 try? await Task.sleep(nanoseconds: UInt64(timeBudget * 1_000_000_000))
                 work.cancel()
+                once.fire()
             }
-            _ = await group.next()
-            work.cancel()
-            group.cancelAll()
+            Task { @MainActor in
+                await work.value
+                timer.cancel()
+                once.fire()
+            }
         }
+    }
+
+    /// The run in progress, so the system's expiration can stop it early.
+    @MainActor private static var running: Task<Void, Never>?
+    @MainActor static func expire() { running?.cancel() }
+}
+
+/// Runs its action on the first `fire()` only.
+@MainActor
+final class Once {
+    private var action: (() -> Void)?
+    init(_ action: @escaping () -> Void) { self.action = action }
+    func fire() {
+        let run = action
+        action = nil
+        run?()
     }
 }
 
@@ -121,24 +135,46 @@ enum ComplicationPublisher {
             .combineLatest(app.$isLoggedIn.removeDuplicates(), app.$stateLoaded.removeDuplicates(),
                            app.$activeAccountId.removeDuplicates())
             .filter { $0.2 }                       // not before the stored session is read
-            .sink { _ in publish() }
+            .sink { _ in Task { await publish() } }
     }
 
+    /// The feed on screen got newer posts: the face follows (reloads asked for by an app in
+    /// the foreground do not count against the widget's budget).
+    static func feedRefreshed(_ kind: HomeKind, items: [TimelineItem]) {
+        guard kind == storedKind, let newest = items.flatMap(\.tweets).first(where: { !$0.isTombstone })
+        else { return }
+        Task { await publish(newest: newest) }
+    }
+
+    private static var storedKind: HomeKind {
+        HomeKind(rawValue: UserDefaults.standard.string(forKey: PerchSettings.homeKind) ?? "") ?? .following
+    }
+
+    /// Only the newest request may write: reading the cache is asynchronous.
+    private static var token = 0
+
     /// `newest`: the post a background refresh just fetched (else the newest cached one).
-    static func publish(newest: XTweet? = nil) {
+    static func publish(newest: XTweet? = nil) async {
+        token += 1
+        let mine = token
         let app = AppModel.shared
-        var snapshot = ComplicationSnapshot.empty
+        var candidate = newest
+        if candidate == nil, app.isLoggedIn {
+            // Off the main thread: this ran a file read and a JSON decode of the whole
+            // cached feed on every badge change.
+            candidate = await TimelineDiskCache.loadAsync(app.homeCacheScope(storedKind))
+                .flatMap(\.tweets).first { !$0.isTombstone }
+        }
+        guard mine == token else { return }
+        var snapshot = ComplicationSnapshot.signedOut
         if app.isLoggedIn {
-            let kind = HomeKind(rawValue: UserDefaults.standard.string(forKey: PerchSettings.homeKind) ?? "")
-                ?? .following
-            let post = (newest ?? TimelineDiskCache.load(app.homeCacheScope(kind))
-                .flatMap(\.tweets).first { !$0.isTombstone })?.displayed
+            let post = candidate?.displayed
             snapshot = ComplicationSnapshot(unread: app.badge.notifications, author: post?.author.name,
                                             text: post.map { snippet($0.text) }, updated: Date())
         }
         // Each reload spends the widget's budget: only when the content changed.
         if let last = lastPublished, last.unread == snapshot.unread, last.author == snapshot.author,
-           last.text == snapshot.text { return }
+           last.text == snapshot.text, last.isSignedOut == snapshot.isSignedOut { return }
         lastPublished = snapshot
         AppGroup.saveSnapshot(snapshot)
         WidgetCenter.shared.reloadAllTimelines()

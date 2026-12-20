@@ -9,7 +9,9 @@ struct SearchView: View {
     @State private var query = ""
     @State private var product: SearchProduct = .top
     /// The last search survives leaving the screen (it used to be view state only).
+    /// Per account: the last search of one account must not run as another one.
     @AppStorage("perch.search.query") private var storedQuery = ""
+    @AppStorage("perch.search.account") private var storedAccount = ""
     @AppStorage("perch.search.product") private var storedProduct = SearchProduct.top.rawValue
     @State private var profileTarget: ProfileTarget?
     @State private var mediaTarget: MediaTarget?
@@ -50,7 +52,7 @@ struct SearchView: View {
         .crownProbe("search")
         .swipeBack()
         .onAppear {
-            guard query.isEmpty, !storedQuery.isEmpty else { return }
+            guard query.isEmpty, !storedQuery.isEmpty, storedAccount == app.activeAccountId else { return }
             query = storedQuery
             product = SearchProduct(rawValue: storedProduct) ?? .top
             run()
@@ -76,6 +78,7 @@ struct SearchView: View {
             guard !q.isEmpty else { return }
             query = q
             storedQuery = q
+            storedAccount = app.activeAccountId ?? ""
             run()
         }
         .buttonStyle(.swipeSafe)
@@ -106,8 +109,11 @@ struct SearchView: View {
                 .padding(.horizontal, 12)
                 .padding(.vertical, 4)
                 .background(product == p ? Color.white : Color.white.opacity(0.1), in: Capsule())
+                .frame(minHeight: 36)
+                .contentShape(Rectangle())
         }
         .buttonStyle(.swipeSafe)
+        .accessibilityAddTraits(product == p ? .isSelected : [])
     }
 
     private func run() {

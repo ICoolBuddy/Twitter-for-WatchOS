@@ -36,12 +36,16 @@ final class PhoneSync: NSObject, ObservableObject, SyncChannel {
     @Published private(set) var lastAckSeq: UInt64 = 0
     @Published private(set) var lastAckAt: Date?
 
-    var messageErrorText: String? {
-        guard let messageError else { return nil }
-        if messageError.lowercased().contains("not reachable") {
-            return "Watch app closed — the state is queued"
+    var messageErrorText: String? { messageError }
+
+    /// The live message is only a fast path: a closed Watch app is the normal case. By
+    /// code, not by text (the text is in the phone's language).
+    private static func describe(_ error: Error) -> String {
+        let e = error as NSError
+        if e.domain == WCErrorDomain, e.code == WCError.Code.notReachable.rawValue {
+            return "The Watch app is closed. It updates when you open it."
         }
-        return messageError
+        return error.localizedDescription
     }
 
     var statusText: String {
@@ -50,9 +54,9 @@ final class PhoneSync: NSObject, ObservableObject, SyncChannel {
         case .unavailable(let why): return why
         case .sent(let d):
             if lastAckSeq > 0, lastAckSeq >= lastSentSeq, let at = lastAckAt {
-                return "Watch confirmed \(RelativeTime.short(at)) ago"
+                return "Watch confirmed \(RelativeTime.ago(at))"
             }
-            return "Sent to Watch \(RelativeTime.short(d)) ago"
+            return "Sent to Watch \(RelativeTime.ago(d))"
         case .failed(let why): return why
         }
     }
@@ -144,13 +148,13 @@ final class PhoneSync: NSObject, ObservableObject, SyncChannel {
     /// (the next store event retries) and try once more shortly, while the Watch is there.
     private func retrySoon() {
         lastFingerprint = nil
-        guard AppModel.shared.isLoggedIn else { return }
+        guard AppModel.shared.isLoggedIn || logoutPending else { return }
         pendingSend?.cancel()
         pendingSend = Task { [weak self] in
             try? await Task.sleep(nanoseconds: 15_000_000_000)
             guard !Task.isCancelled, let self else { return }
             guard let s = self.session, s.isWatchAppInstalled else { return }
-            self.scheduleSend()
+            self.sendCurrentState()
         }
     }
 
@@ -196,7 +200,23 @@ final class PhoneSync: NSObject, ObservableObject, SyncChannel {
     func sendLogout() {
         pendingSend?.cancel()      // a queued update must never land after the logout
         pendingSend = nil
+        logoutPending = true
         if !send(SyncPayload(command: .logout, seq: nextSeq(), origin: origin)) { retrySoon() }
+    }
+
+    /// The owner logged out here, but the Watch has not been told yet (its session was
+    /// still activating). Persisted, so quitting the app does not leave the Watch logged
+    /// in. Only a real logout sets it: an iPhone that is merely empty (a reinstall) must
+    /// never log the Watch out by itself.
+    private static let logoutPendingKey = "perch.sync.logoutPending"
+    private var logoutPending: Bool {
+        get { UserDefaults.standard.bool(forKey: Self.logoutPendingKey) }
+        set { UserDefaults.standard.set(newValue, forKey: Self.logoutPendingKey) }
+    }
+
+    /// The session became usable: send the accounts, or the logout it missed.
+    private func sendCurrentState() {
+        if AppModel.shared.isLoggedIn { syncNow() } else if logoutPending { sendLogout() }
     }
 
     private func payload() async -> SyncPayload {
@@ -240,13 +260,24 @@ final class PhoneSync: NSObject, ObservableObject, SyncChannel {
                 pendingWantConfig = false
             }
             if p.reset == true { pendingReset = false }
+            // Delivered, or overtaken by a new login.
+            if logoutPending { logoutPending = false }
         } catch {
+            // Too big for one context (64 KB): the accounts matter, the endpoint list can
+            // wait (the Watch asks for it by version).
+            if p.config != nil, (error as NSError).domain == WCErrorDomain,
+               (error as NSError).code == WCError.Code.payloadTooLarge.rawValue {
+                var smaller = p
+                smaller.config = nil
+                pendingWantConfig = false
+                return send(smaller)
+            }
             status = .failed("Context error: \(error.localizedDescription)")
             ok = false
         }
         if session.isReachable {        // the Watch app is running: apply it now
             session.sendMessage(dict, replyHandler: nil) { [weak self] error in
-                Task { @MainActor in self?.messageError = error.localizedDescription }
+                Task { @MainActor in self?.messageError = Self.describe(error) }
             }
         }
         return ok
@@ -302,7 +333,7 @@ extension PhoneSync: WCSessionDelegate {
     nonisolated func session(_ session: WCSession, activationDidCompleteWith activationState: WCSessionActivationState, error: Error?) {
         Task { @MainActor in
             if activationState == .activated {
-                if AppModel.shared.isLoggedIn { self.syncNow() }
+                self.sendCurrentState()
             } else {
                 self.status = .unavailable("Inactive: \(error?.localizedDescription ?? "")")
             }
@@ -317,7 +348,7 @@ extension PhoneSync: WCSessionDelegate {
 
     nonisolated func sessionWatchStateDidChange(_ session: WCSession) {
         Task { @MainActor in
-            if session.isWatchAppInstalled, AppModel.shared.isLoggedIn { self.syncNow() }
+            if session.isWatchAppInstalled { self.sendCurrentState() }
         }
     }
 

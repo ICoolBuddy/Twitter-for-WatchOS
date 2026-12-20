@@ -32,6 +32,9 @@ struct PerchApp: App {
                 await app.refreshBadge()
                 // Likes, reposts and bookmarks tapped while offline go out now.
                 await app.posts.flush(client: app.client)
+                // A login X could not confirm at the time (no connection).
+                app.recheckViewer()
+                await app.refreshEndpointsIfStale()
             }
         }
     }

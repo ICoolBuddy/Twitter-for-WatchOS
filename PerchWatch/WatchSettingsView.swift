@@ -8,6 +8,9 @@ struct WatchSettingsView: View {
     @AppStorage(PerchSettings.textSize) private var textSizeRaw = PerchTextSize.medium.rawValue
     @AppStorage(PerchSettings.backgroundVideo) private var backgroundVideo = true
 
+    @AppStorage(UnreadAlerts.enabledKey) private var unreadAlerts = false
+    @State private var alertsRefused = false
+
     @State private var message: String?
     @State private var working = false
     @State private var confirmLogout = false
@@ -41,6 +44,25 @@ struct WatchSettingsView: View {
             }
 
             Section {
+                Toggle("Alert me", isOn: $unreadAlerts)
+                    .onChange(of: unreadAlerts) { _, on in
+                        guard on else { return }
+                        Task {
+                            alertsRefused = !(await UnreadAlerts.requestPermission())
+                            if alertsRefused { unreadAlerts = false }
+                        }
+                    }
+                if alertsRefused {
+                    Text("Allow notifications for Perch in the Watch app on your iPhone first.")
+                        .font(.caption2).foregroundStyle(.orange)
+                }
+            } header: {
+                Text("Notifications")
+            } footer: {
+                Text("Checked when watchOS lets Perch refresh in the background, about every half hour. Keeping Perch on your watch face makes that more regular.")
+            }
+
+            Section {
                 Toggle("Background playback", isOn: $backgroundVideo)
             } header: {
                 Text("Videos")
@@ -50,10 +72,9 @@ struct WatchSettingsView: View {
 
             Section("iPhone") {
                 Text(sync.statusText).font(.caption2)
-                // The free-account signature dies after 7 days and the app then simply
-                // stops launching; say so before it happens.
+                // Only when it is near: past that date the app simply stops launching.
                 if let signature = ProvisioningInfo.reminder() {
-                    Text("Signature: \(signature)")
+                    Text(signature)
                         .font(.caption2)
                         .foregroundStyle(ProvisioningInfo.isUrgent() ? Color.orange : Color.secondary)
                 }
@@ -79,7 +100,7 @@ struct WatchSettingsView: View {
                 Button(action: SwipeGuard.run {
                     run { try await app.refreshEndpoints(scrape: true) }
                 }) {
-                    Text(working ? "Working…" : "Refresh endpoints")
+                    Text(working ? "Working…" : "Update endpoints")
                         .frame(maxWidth: .infinity)
                 }
                 .disabled(working)
@@ -93,7 +114,7 @@ struct WatchSettingsView: View {
             } header: {
                 Text("X endpoints")
             } footer: {
-                Text("Refreshing on the iPhone is faster; the Watch can do it on its own if needed.")
+                Text("Your iPhone keeps these up to date by itself and sends them here.")
             }
             if let message {
                 Text(message).font(.caption2).foregroundStyle(.secondary)

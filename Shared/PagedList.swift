@@ -85,8 +85,11 @@ final class PagedList<Item: Identifiable & Hashable>: ObservableObject {
     /// pages applies (any cache writer may have stored filler), and only the first
     /// screenful is warmed: the disk cache is deeper than the screen, and the network
     /// pages that follow warm the rest.
-    func seed(_ cached: [Item]) {
+    /// - Parameter savedAt: when the cached rows were fetched, so "offline" can say how
+    ///   old they are.
+    func seed(_ cached: [Item], savedAt: Date? = nil) {
         guard items.isEmpty else { return }
+        if !cached.isEmpty, lastUpdated == nil { lastUpdated = savedAt }
         let usable = cached.filter { skip?($0) != true }
         items = usable
         if !usable.isEmpty { onPage?(Array(usable.prefix(8))) }
@@ -224,9 +227,18 @@ final class PagedList<Item: Identifiable & Hashable>: ObservableObject {
         return result
     }
 
+    /// A failed *page* waits for the reader's Retry (its row is at the bottom, where they
+    /// are). A failed *refresh* does not: it used to stop the infinite scroll for good,
+    /// with the only Retry at the end of a list that no longer grew. A dead session does.
+    private var blocksPaging: Bool {
+        guard let error else { return false }
+        if error == .unauthorized || error == .notLoggedIn { return true }
+        return lastFailure != .refresh
+    }
+
     /// Call from a row's `onAppear`; loads the next page when the row is near the end.
     func loadMoreIfNeeded(current item: Item) {
-        guard !isLoading, !isRefreshing, !reachedEnd, error == nil else { return }
+        guard !isLoading, !isRefreshing, !reachedEnd, !blocksPaging else { return }
         // O(1): only the row at the prefetch threshold arms the next page. The old
         // firstIndex(where:) scanned up to 400 rows for every row that appeared.
         let trigger = items.count > Self.prefetchDistance
@@ -283,6 +295,8 @@ final class PagedList<Item: Identifiable & Hashable>: ObservableObject {
                 if !fresh.isEmpty { onPage?(fresh) }
                 self.cursor = page.cursor
                 topCursor = page.top ?? topCursor
+                // X answered: an older "couldn't refresh" is no longer true.
+                if error != nil { error = nil; lastFailure = nil }
                 // Never drop rows above the viewport while paging: removing leading
                 // items moves everything up and reads as the feed jumping. Instead stop
                 // paging at twice the window (memory) and say so at the end of the list.
@@ -388,6 +402,11 @@ enum TimelineDiskCache {
         guard let url = url(scope), let d = try? Data(contentsOf: url),
               let p = try? JSONDecoder().decode(TimelinePage.self, from: d) else { return [] }
         return p.items
+    }
+
+    /// When a cached timeline was written (= fetched).
+    static func savedAt(_ scope: TimelineCacheScope) -> Date? {
+        url(scope).flatMap { try? $0.resourceValues(forKeys: [.contentModificationDateKey]) }?.contentModificationDate
     }
 
     /// `load` off the main thread (screens seed from it while they open).

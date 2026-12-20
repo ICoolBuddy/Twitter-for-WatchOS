@@ -61,6 +61,7 @@ struct ProfileSheet: View {
 
             MediaHost()
         }
+        .mediaCover(inSheet: true)
         ._statusBarHidden(presenter.target != nil)
     }
 
@@ -70,6 +71,12 @@ struct ProfileSheet: View {
 }
 
 extension ProfileTarget {
+    /// What to ask X for. A sheet opened from a row carries only the row's `user` (a
+    /// snapshot of when that post was fetched), so it never asked: an account followed a
+    /// minute ago said "Follow" again, and a second tap would have unfollowed it.
+    var lookupId: String? { userId ?? user?.id }
+    var lookupScreenName: String? { screenName ?? user?.screenName }
+
     /// The route that shows this profile inside a sheet's own stack.
     var route: Route? {
         if let userId { return .userId(userId) }
@@ -104,6 +111,8 @@ struct ProfileContent: View {
     @State private var following = false
     @State private var followers = 0
     @State private var followBusy = false
+    /// Bumped by every follow tap.
+    @State private var followEpoch = 0
     @State private var otherProfile: ProfileTarget?
     @State private var mediaTarget: MediaTarget?
 
@@ -279,7 +288,7 @@ struct ProfileContent: View {
     private func start(force: Bool) async {
         if started && !force { return }
         started = true
-        if user == nil, let cached = target.user { apply(cached) }
+        if user == nil, let cached = target.user { apply(cached, epoch: followEpoch) }
         await loadProfile()
     }
 
@@ -288,25 +297,26 @@ struct ProfileContent: View {
         loadingProfile = true
         error = nil
         defer { loadingProfile = false }
-        var cachedUser = await OfflineCache.user(id: target.userId)
-        if cachedUser == nil { cachedUser = await OfflineCache.user(screenName: target.screenName) }
-        if user == nil, let cached = cachedUser {
-            apply(cached)
+        let epoch = followEpoch
+        var cachedUser = await OfflineCache.user(id: target.lookupId)
+        if cachedUser == nil { cachedUser = await OfflineCache.user(screenName: target.lookupScreenName) }
+        if let cached = cachedUser, user == nil || user == target.user {
+            apply(cached, epoch: epoch)
             configurePosts(cached.id)
             await list.loadIfNeeded()
         }
         do {
             let client = app.client
             let fresh: XUser?
-            if let id = target.userId {
+            if let id = target.lookupId {
                 fresh = try await client.user(id: id)
-            } else if let sn = target.screenName {
+            } else if let sn = target.lookupScreenName {
                 fresh = try await client.user(screenName: sn)
             } else {
                 fresh = nil
             }
             if let fresh {
-                apply(fresh)
+                apply(fresh, epoch: epoch)
                 OfflineCache.save(fresh)
             }
             if let u = user {
@@ -325,10 +335,11 @@ struct ProfileContent: View {
         }
     }
 
-    private func apply(_ u: XUser) {
+    private func apply(_ u: XUser, epoch: Int) {
         user = u
-        // A response fetched before the follow tap must not flip the button back.
-        guard !followBusy else { return }
+        // A response asked for before the last follow tap must not flip the button back,
+        // even when it lands after the tap was sent.
+        guard epoch == followEpoch, !followBusy else { return }
         following = u.following
         followers = u.followersCount
     }
@@ -360,6 +371,7 @@ struct ProfileContent: View {
 
     private func toggleFollow(_ u: XUser) {
         guard !followBusy else { return }
+        followEpoch += 1
         let newValue = !following
         following = newValue
         followers = max(0, followers + (newValue ? 1 : -1))
@@ -367,6 +379,12 @@ struct ProfileContent: View {
         Task {
             do {
                 try await app.client.setFollowing(newValue, userId: u.id)
+                self.error = nil        // an earlier failure is no longer true
+                var saved = u           // reopening shows the new state, also offline
+                saved.following = newValue
+                saved.followersCount = followers
+                user = saved
+                OfflineCache.save(saved)
                 Haptics.click()
             } catch {
                 following = !newValue

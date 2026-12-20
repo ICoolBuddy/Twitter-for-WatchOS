@@ -29,7 +29,7 @@ final class WatchSync: NSObject, ObservableObject, SyncChannel {
             return reachable ? "Asked your iPhone…" : "iPhone not reachable — open Perch on iPhone"
         case .received(let d, let command):
             return (command == .logout ? "Logged out from iPhone " : "Synced from iPhone ")
-                + RelativeTime.short(d) + " ago"
+                + RelativeTime.ago(d)
         case .failed(let why): return why
         }
     }
@@ -78,11 +78,30 @@ final class WatchSync: NSObject, ObservableObject, SyncChannel {
     /// re-trigger the request forever.
     private var requestedConfigVersion: String?
 
+    private var started = false
+
+    /// Called at launch (also a background one, where no view ever appears).
     func start() {
+        guard !started else { return }
+        started = true
         guard WCSession.isSupported() else { status = .unavailable("Unsupported"); return }
         WCSession.default.delegate = self
         WCSession.default.activate()
         AppModel.shared.sync = self
+    }
+
+    /// Background delivery: wait (a few seconds at most) until WatchConnectivity has
+    /// handed over what it holds, then until it is applied.
+    func drainPending() async {
+        start()
+        let session = WCSession.default
+        for _ in 0..<40 {
+            if session.activationState == .activated, !session.hasContentPending { break }
+            try? await Task.sleep(nanoseconds: 200_000_000)
+        }
+        // The delegate callbacks hop to the main actor; let the last one arrive.
+        try? await Task.sleep(nanoseconds: 300_000_000)
+        await applyTail?.value
     }
 
     /// Ask the iPhone to (re)send the session.
@@ -138,6 +157,11 @@ final class WatchSync: NSObject, ObservableObject, SyncChannel {
         // whatever landed since (the phone sends on two channels).
         if p.reset == true {
             if let a = applied, a.origin == origin, let seq = p.seq, seq > 0, seq <= a.seq {
+                return
+            }
+            // The receipt is written only after the apply: the second channel's copy can
+            // arrive while the first is still in flight.
+            if let s = scheduled, s.origin == origin, let seq = p.seq, seq > 0, seq <= s.seq {
                 return
             }
             applied = nil

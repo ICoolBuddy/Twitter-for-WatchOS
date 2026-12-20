@@ -73,12 +73,13 @@ final class SavedStore: ObservableObject {
     }
 
     private enum SaveError: Error {
-        case http(Int), tooBig, noRoom
+        case http(Int), tooBig, noRoom, watchFull
         var message: String {
             switch self {
             case .http(let code): return code == 404 || code == 403 ? "Media no longer available" : "Media unavailable (\(code))"
             case .tooBig: return "Video too large to save"
-            case .noRoom: return "Not enough room for saved posts"
+            case .noRoom: return "Saved posts are full (250 MB). Remove some to save more."
+            case .watchFull: return "Your Watch is out of storage"
             }
         }
     }
@@ -112,7 +113,7 @@ final class SavedStore: ObservableObject {
     /// download them again on the next launch, one post at a time (the Watch link is
     /// shared with the feed), unless they already failed for good.
     private func resumeIncomplete() {
-        let pending = items.filter { isIncomplete($0) && !isGivenUp($0) }
+        let pending = items.filter { (isIncomplete($0) || needsPoster($0)) && !isGivenUp($0) }
         guard !pending.isEmpty else { return }
         Task {
             for post in pending where isSaved(post.id) { await downloadNow(post) }
@@ -121,6 +122,12 @@ final class SavedStore: ObservableObject {
 
     private func isGivenUp(_ post: SavedPost) -> Bool {
         post.problem != nil && (post.failedAttempts ?? 0) >= Limit.attempts
+    }
+
+    /// A video saved by a build that did not keep its still yet: the row would be blank
+    /// with no connection. Only cosmetic, so it is not "incomplete" (no error shown).
+    private func needsPoster(_ post: SavedPost) -> Bool {
+        post.posterFile == nil && post.tweet.displayed.media.contains { $0.type != .photo }
     }
 
     private func isIncomplete(_ post: SavedPost) -> Bool {
@@ -135,6 +142,33 @@ final class SavedStore: ObservableObject {
     // MARK: Queries
 
     func isSaved(_ id: String) -> Bool { byID[id] != nil }
+    func post(_ id: String) -> SavedPost? { byID[id] }
+
+    /// The saved avatar, for rows that must work with no connection (no file check, like
+    /// `localPhoto`).
+    func localAvatar(tweetID: String) -> URL? {
+        guard let name = byID[tweetID]?.avatarFile, !name.isEmpty else { return nil }
+        return directory.appendingPathComponent(name)
+    }
+
+    /// The saved file behind one attachment, checked on disk: the viewer opens it instead
+    /// of the network copy. nil = not saved (or not downloaded yet).
+    func savedCopy(tweetID: String, index: Int) -> SavedCopy? {
+        guard let post = byID[tweetID] else { return nil }
+        let media = post.tweet.displayed.media
+        guard media.indices.contains(index) else { return nil }
+        if media[index].type == .photo {
+            return fileURL(photoFile(post, index: index)).map { SavedCopy(file: $0) }
+        }
+        // One video file per post: it belongs to the first attachment that is not a photo.
+        guard index == media.firstIndex(where: { $0.type != .photo }) else { return nil }
+        return fileURL(post.videoFile).map { SavedCopy(file: $0, poster: fileURL(post.posterFile)) }
+    }
+
+    func savedCopies(tweetID: String) -> [SavedCopy?] {
+        guard let post = byID[tweetID] else { return [] }
+        return post.tweet.displayed.media.indices.map { savedCopy(tweetID: tweetID, index: $0) }
+    }
 
     func fileURL(_ name: String?) -> URL? {
         guard let name, !name.isEmpty else { return nil }
@@ -214,6 +248,8 @@ final class SavedStore: ObservableObject {
                 if problem == nil { problem = e }
                 return nil
             } catch {
+                // A full Watch looked like a network hiccup: no message, retried forever.
+                if problem == nil, Self.isOutOfSpace(error) { problem = .watchFull }
                 return nil
             }
         }
@@ -254,6 +290,7 @@ final class SavedStore: ObservableObject {
                 // A size/room problem never fixes itself: give up right away.
                 if case .tooBig = problem { working.failedAttempts = Limit.attempts }
                 if case .noRoom = problem { working.failedAttempts = Limit.attempts }
+                if case .watchFull = problem { working.failedAttempts = Limit.attempts }
                 working.problem = problem.message
             } else {
                 // A network failure is not the post's fault: it must not consume the
@@ -272,6 +309,16 @@ final class SavedStore: ObservableObject {
         guard let i = items.firstIndex(where: { $0.id == post.id }) else { return }
         items[i] = post
         persist()
+    }
+
+    private static func isOutOfSpace(_ error: Error) -> Bool {
+        var current: NSError? = error as NSError
+        while let e = current {
+            if e.domain == NSCocoaErrorDomain, e.code == NSFileWriteOutOfSpaceError { return true }
+            if e.domain == NSPOSIXErrorDomain, e.code == Int(ENOSPC) { return true }
+            current = e.userInfo[NSUnderlyingErrorKey] as? NSError
+        }
+        return false
     }
 
     private func fetch(_ url: URL, as name: String, maxBytes: Int64? = nil) async throws -> String {
@@ -303,6 +350,33 @@ final class SavedStore: ObservableObject {
 
     /// The budget for everything in `PerchSaved` (for the usage line).
     var budgetBytes: Int64 { Limit.totalBytes }
+    func isNearlyFull(_ used: Int64) -> Bool { used > Limit.totalBytes / 10 * 9 }
+
+    /// Bytes in total and per post, read off the main thread.
+    func usage() async -> (total: Int64, perPost: [String: Int64]) {
+        let files = items.map { post in
+            (post.id, ([post.avatarFile, post.videoFile, post.posterFile].compactMap { $0 } + post.mediaFiles)
+                .filter { !$0.isEmpty })
+        }
+        let directory = self.directory
+        return await withCheckedContinuation { continuation in
+            DiskWriter.queue.async {
+                let found = (try? FileManager.default.contentsOfDirectory(
+                    at: directory, includingPropertiesForKeys: [.fileSizeKey])) ?? []
+                var sizes: [String: Int64] = [:]
+                var total: Int64 = 0
+                for url in found {
+                    let bytes = Int64((try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0)
+                    sizes[url.lastPathComponent] = bytes
+                    total += bytes
+                }
+                let perPost = Dictionary(files.map { id, names in
+                    (id, names.reduce(Int64(0)) { $0 + (sizes[$1] ?? 0) })
+                }, uniquingKeysWith: { first, _ in first })
+                continuation.resume(returning: (total, perPost))
+            }
+        }
+    }
 
     /// Retry an attachment that was given up on (after freeing space).
     func retry(_ id: String) {
@@ -349,6 +423,8 @@ final class SavedStore: ObservableObject {
         let backup = indexURL.deletingLastPathComponent()
             .appendingPathComponent("saved.corrupt-\(Int(Date().timeIntervalSince1970)).json")
         try? FileManager.default.copyItem(at: indexURL, to: backup)
+        let folder = directory          // the newest two backups are enough
+        DiskWriter.queue.async { DiskWriter.trim(folder, prefix: "saved.corrupt-", keep: 2) }
         Task { await RequestLog.shared.record(method: "-", url: nil, status: nil, durationMs: 0,
                                              note: "saved.json: \(lost) unreadable entr\(lost == 1 ? "y" : "ies") skipped (backup kept, \(raw.count) entries were there)") }
     }

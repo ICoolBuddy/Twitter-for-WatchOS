@@ -1,4 +1,5 @@
 import SwiftUI
+import UserNotifications
 import WatchKit
 import XKit
 
@@ -27,6 +28,8 @@ struct PerchWatchApp: App {
         AppModel.shared.onActiveAccountChange = { OfflineCache.setNamespace($0) }
         AppModel.shared.onAccountRemoved = { OfflineCache.clear(accountId: $0) }
         ComplicationPublisher.start()
+        UNUserNotificationCenter.current().delegate = UnreadAlertsDelegate.shared
+        WatchSync.shared.start()
         #if DEBUG
         // Screenshot harness: install the fixture session in the same main-actor turn
         // that created AppModel, so its first reloadState() (a queued Task) sees it.
@@ -45,13 +48,11 @@ struct PerchWatchApp: App {
             .environmentObject(app)
             .environmentObject(app.posts)
             .environmentObject(sync)
-            .onAppear { sync.start() }
         #else
         WatchRootView()
             .environmentObject(app)
             .environmentObject(app.posts)
             .environmentObject(sync)
-            .onAppear { sync.start() }
         #endif
     }
 
@@ -72,7 +73,9 @@ struct PerchWatchApp: App {
                 BackgroundRefresh.scheduleSoon()
                 Task { await app.refreshBadge() }
                 Task { await app.posts.flush(client: app.client) }
-            case .background: ImageLoader.shared.purge()
+            // The decoded images stay: clearing them on every wrist-down made the feed
+            // blink grey on every wrist-up. The cache is bounded (24 MB) and NSCache
+            // empties itself under memory pressure.
             default: break
             }
         }
@@ -91,6 +94,14 @@ struct WatchRootView: View {
     /// The navigation state, owned by the root: a screen is "on top" (and may
     /// own the crown) exactly while it is the last element of this path.
     @StateObject private var nav = Navigator()
+    @ObservedObject private var launchTarget = LaunchTarget.shared
+
+    /// Waits for the session: a cold start from the watch face gets here before it is read.
+    private func openRequestedScreen() {
+        guard launchTarget.openNotifications, app.canBrowse else { return }
+        launchTarget.openNotifications = false
+        if nav.path.last != .notifications { nav.path = [.notifications] }
+    }
 
     var body: some View {
         ZStack {
@@ -119,11 +130,8 @@ struct WatchRootView: View {
             // Media is an overlay, not a cover: a watchOS cover is always opaque, so
             // the swipe-down could never reveal the feed. The viewer's own background
             // fades from black to clear while it is dragged (and back on release).
-            if app.canBrowse, let target = presenter.target,
-               presenter.sheetDepth == 0, !target.hasVideo {
-                MediaViewer(media: target.media, startIndex: target.startIndex,
-                            title: target.title, caption: target.caption,
-                            onClose: { presenter.close() }, inCover: true)
+            if app.canBrowse, let target = presenter.target, !target.inSheet, !target.hasVideo {
+                MediaViewer(target: target, onClose: { presenter.close() }, inCover: true)
                     .zIndex(2)
                     .transition(.opacity)
             }
@@ -157,25 +165,33 @@ struct WatchRootView: View {
         // Crown back to the feed (S14 measured dead after an overlay close; S12 passes
         // for photos). Photos and GIFs stay an overlay so the swipe-down can reveal the
         // feed through the viewer's fading background.
-        .fullScreenCover(isPresented: videoCoverPresented) {
-            if let target = presenter.target {
-                MediaViewer(media: target.media, startIndex: target.startIndex,
-                            title: target.title, caption: target.caption,
-                            onClose: { presenter.close() }, inCover: true)
-            }
-        }
+        .mediaCover(inSheet: false)
         // One app-wide notice for a dead session (X answered 401) instead of an error
         // on every screen; it goes away by itself when the iPhone sends new cookies.
         .overlay(alignment: .bottom) {
             if app.canBrowse, app.sessionExpired, presenter.target == nil {
                 SessionExpiredBanner()
                     .transition(.move(edge: .bottom).combined(with: .opacity))
+            } else if nav.path.isEmpty, presenter.target == nil, ProvisioningInfo.isUrgent(),
+                      let reminder = ProvisioningInfo.reminder() {
+                Label(reminder, systemImage: "exclamationmark.triangle.fill")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(.orange)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .background(.ultraThinMaterial, in: Capsule())
+                    .allowsHitTesting(false)
             }
         }
         .animation(.easeInOut(duration: 0.2), value: app.sessionExpired)
+        .onOpenURL { url in
+            if url.scheme == "perch", url.host == "notifications" { launchTarget.openNotifications = true }
+        }
+        .onChange(of: launchTarget.openNotifications, initial: true) { _, _ in openRequestedScreen() }
         // Logout: do not restore the old stack when the next session appears.
         .onChange(of: app.canBrowse) { _, canBrowse in
             if !canBrowse { nav.path = [] }
+            openRequestedScreen()
         }
         // A synced account switch must not leave a pushed post/profile from the
         // previous account (its flags and follow state would be the old account's).
@@ -237,15 +253,12 @@ private struct BackCornerTap: View {
     }
 }
 
-extension WatchRootView {
-    var videoCoverPresented: Binding<Bool> {
-        Binding(
-            get: {
-                presenter.target?.hasVideo == true && presenter.sheetDepth == 0
-            },
-            set: { presented in if !presented { presenter.close() } }
-        )
-    }
+/// Where a tap outside the app (the complication, an alert) wants to land.
+@MainActor
+final class LaunchTarget: ObservableObject {
+    static let shared = LaunchTarget()
+    static let notificationsURL = URL(string: "perch://notifications")!
+    @Published var openNotifications = false
 }
 
 /// The pushed-screen stack. `back()` is one state mutation, so a pop cannot
@@ -348,6 +361,7 @@ struct PagerChrome<Content: View>: View {
                         .frame(width: 35, height: 35)
                         .background(Circle().fill(Color.white.opacity(0.10)))
                         .overlay(Circle().strokeBorder(Color.white.opacity(0.20), lineWidth: 1))
+                        .overlay(alignment: .topTrailing) { UnreadDot(show: control.page != 0) }
                         .contentShape(Circle())
                     }
                     .buttonStyle(.plain)
@@ -361,6 +375,22 @@ struct PagerChrome<Content: View>: View {
                     }
                 }
             }
+    }
+}
+
+/// Unread notifications, on the button that leads to them. Its own view: the toolbar
+/// item around it must not be rebuilt when the app state changes.
+private struct UnreadDot: View {
+    let show: Bool
+    @EnvironmentObject private var app: AppModel
+
+    var body: some View {
+        if show, app.badge.notifications > 0 {
+            Circle()
+                .fill(Color.red)
+                .frame(width: 9, height: 9)
+                .accessibilityHidden(true)
+        }
     }
 }
 
@@ -420,6 +450,10 @@ struct RootPager: View {
     /// pager has built a page for the off-screen one.
     @State private var forYouVisibility = PageVisibility()
     @State private var followingVisibility = PageVisibility()
+    @Environment(\.scenePhase) private var scenePhase
+
+    /// Raising the wrist on a feed older than this brings the newer posts.
+    private static let staleAfter: TimeInterval = 120
 
     var body: some View {
         TabView(selection: $control.page) {
@@ -457,7 +491,12 @@ struct RootPager: View {
             control.page = 1
             control.lastFeed = 1
             kindRaw = HomeKind.forYou.rawValue
+            syncVisibility()
         }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active { refreshIfStale() }
+        }
+        .onChange(of: rootActive) { _, _ in syncVisibility() }
         // The pager builds a page only when it is first selected, so without this the
         // off-screen feed had no real fetch and was only refreshed on arrival. Start
         // both, the one on screen first (the system pager is left untouched).
@@ -470,6 +509,7 @@ struct RootPager: View {
         // The page is the source of truth for the swipe; the stored kind follows
         // it so the menu checkmark, background refresh and account switch agree.
         .onChange(of: control.page) { _, value in
+            syncVisibility()
             guard value != 0 else { return }
             control.lastFeed = value
             let kind = value == 2 ? HomeKind.following : HomeKind.forYou
@@ -483,6 +523,26 @@ struct RootPager: View {
         }
     }
 
+    /// Which feed is on screen, decided here: a page that was never built cannot say so.
+    private func syncVisibility() {
+        forYouVisibility.isActive = rootActive && control.page == 1
+        followingVisibility.isActive = rootActive && control.page == 2
+    }
+
+    /// The app came back (wrist up): the feed on screen gets its newer posts, as the
+    /// launch refresh would. Only at the top of the feed, so nothing moves under a
+    /// reader, and only when "Refresh when opening the app" is on.
+    private func refreshIfStale() {
+        guard autoRefreshOnOpen, rootActive, app.canBrowse, !app.sessionExpired,
+              MediaPresenter.shared.target == nil, control.page != 0 else { return }
+        let onFollowing = control.page == 2
+        let list = onFollowing ? following : forYou
+        let place = onFollowing ? followingPlace : forYouPlace
+        guard list.hasLoadedFirstPage, !list.isFetching, place.atTop else { return }
+        if let last = list.lastUpdated, Date().timeIntervalSince(last) < Self.staleAfter { return }
+        Task { await list.refreshNewer() }
+    }
+
     /// Configure/seed/start one feed from here (the same steps HomeView's task runs).
     private func startFeed(_ kind: HomeKind) async {
         let list = kind == .forYou ? forYou : following
@@ -492,7 +552,8 @@ struct RootPager: View {
         let setup = HomeFeedSetup(kind: kind, list: list, place: place,
                                   visibility: visibility, key: key)
         setup.configure(client: app.client, scope: app.homeCacheScope(kind))
-        setup.seed(await TimelineDiskCache.loadAsync(app.homeCacheScope(kind)))
+        setup.seed(await TimelineDiskCache.loadAsync(app.homeCacheScope(kind)),
+                   savedAt: TimelineDiskCache.savedAt(app.homeCacheScope(kind)))
         await setup.start(client: app.client, posts: app.posts,
                           autoRefreshOnOpen: autoRefreshOnOpen)
     }
@@ -547,6 +608,8 @@ struct RouteView: View {
             TimelineListView(kind: .bookmarks, title: "Bookmarks")
         case .saved:
             SavedView()
+        case .savedPost(let id):
+            SavedDetailView(id: id)
         case .search:
             SearchView()
         case .settings:
@@ -603,8 +666,24 @@ final class PerchWatchDelegate: NSObject, WKApplicationDelegate {
         for task in backgroundTasks {
             if let refresh = task as? WKApplicationRefreshBackgroundTask {
                 Task { @MainActor in
+                    // Exactly one completion, whichever comes first: finishing, or the
+                    // system calling time (not answering that gets the app killed).
+                    let done = Once { refresh.setTaskCompletedWithSnapshot(false) }
+                    refresh.expirationHandler = {
+                        Task { @MainActor in
+                            BackgroundRefresh.expire()
+                            done.fire()
+                        }
+                    }
                     await BackgroundRefresh.handle()
-                    refresh.setTaskCompletedWithSnapshot(false)
+                    done.fire()
+                }
+            } else if let delivery = task as? WKWatchConnectivityRefreshBackgroundTask {
+                Task { @MainActor in
+                    // The iPhone sent something while the app was not running: completing
+                    // at once suspended it again before the payload was applied.
+                    await WatchSync.shared.drainPending()
+                    delivery.setTaskCompletedWithSnapshot(false)
                 }
             } else {
                 task.setTaskCompletedWithSnapshot(false)

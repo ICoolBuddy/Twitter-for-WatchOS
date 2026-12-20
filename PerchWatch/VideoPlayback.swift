@@ -144,6 +144,13 @@ final class VideoPlayback: ObservableObject {
     func stop() {
         ticker?.cancel()
         ticker = nil
+        // A retry armed just before the swipe used to start this video again, with sound,
+        // behind the page the reader had moved to. The next visit may retry once more.
+        if let pending = retryTask {
+            pending.cancel()
+            retryTask = nil
+            retriedNetworkFailure = false
+        }
         player.pause()
         if backgroundSession { clearNowPlaying() }
     }
@@ -325,8 +332,9 @@ final class VideoPlayback: ObservableObject {
                 retryTask?.cancel()
                 retryTask = Task { [weak self] in
                     try? await Task.sleep(nanoseconds: 800_000_000)
-                    guard !Task.isCancelled else { return }
-                    self?.reloadItem()
+                    guard !Task.isCancelled, let self else { return }
+                    self.retryTask = nil
+                    self.reloadItem()
                 }
                 return
             }

@@ -47,6 +47,7 @@ struct HomeFeedSetup {
         list.alreadySeen = { seen.wasSeen($0) }
         list.onFirstPage = { items, _ in
             TimelineDiskCache.save(items, scope: scope)
+            ComplicationPublisher.feedRefreshed(k, items: items)
         }
         list.onPage = { items in
             // Both feeds stay alive in the pager: only the one on screen warms images.
@@ -57,7 +58,7 @@ struct HomeFeedSetup {
         list.skip = { $0.isFiller }
     }
 
-    func seed(_ cached: [TimelineItem]) { list.seed(cached) }
+    func seed(_ cached: [TimelineItem], savedAt: Date? = nil) { list.seed(cached, savedAt: savedAt) }
 
     /// Show the cached feed immediately; only go to the network when "Refresh when
     /// opening the app" is on, there is no cache, or the account changed. Runs until

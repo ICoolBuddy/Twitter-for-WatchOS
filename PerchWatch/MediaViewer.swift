@@ -21,6 +21,8 @@ struct MediaViewer: View {
     /// Now Playing text for videos (author, post text).
     var title: String? = nil
     var caption: String? = nil
+    /// Saved files behind `media` (same order), shown instead of the network copies.
+    var saved: [SavedCopy?] = []
     /// Dismiss handler (`nil` = the environment's `dismiss`).
     var onClose: (() -> Void)? = nil
     /// Presented as a `fullScreenCover`: hide the X and the clock watchOS draws on it.
@@ -41,8 +43,14 @@ struct MediaViewer: View {
     /// Warms the full-size photo a swipe would land on.
     @State private var neighbourPrefetch: Task<Void, Never>?
 
+    init(target: MediaTarget, onClose: (() -> Void)? = nil, inCover: Bool = false) {
+        self.init(media: target.media, startIndex: target.startIndex, title: target.title,
+                  caption: target.caption, saved: target.saved, onClose: onClose, inCover: inCover)
+    }
+
     init(media: [XMedia], startIndex: Int, title: String? = nil, caption: String? = nil,
-         onClose: (() -> Void)? = nil, inCover: Bool = false) {
+         saved: [SavedCopy?] = [], onClose: (() -> Void)? = nil, inCover: Bool = false) {
+        self.saved = saved
         self.media = media
         self.title = title
         self.caption = caption
@@ -54,7 +62,10 @@ struct MediaViewer: View {
 
     var body: some View {
         ZStack {
-            Color.black.ignoresSafeArea()
+            // Fades to clear as the viewer is dragged down, so the feed shows behind it.
+            // This is the bottom layer itself: the fade used to sit behind an opaque black
+            // one, so the drag only ever revealed black.
+            Color.black.opacity(max(0, 1 - dismissProgress * 2.5)).ignoresSafeArea()
 
             if media.isEmpty {
                 emptyState
@@ -76,12 +87,8 @@ struct MediaViewer: View {
                 .accessibilityIdentifier("media.viewer")
             #endif
         }
-        // Fades from black to clear as the viewer is dragged down (the cover is
-        // presented with a clear background), so the feed shows behind instead of a
-        // black sheet. A full-screen Material blur was avoided: it is a per-frame GPU
-        // pass on the Watch and can look grey.
-        // Clear by ~40% of the drag so the feed is really visible, not dimmed.
-        .background(Color.black.opacity(max(0, 1 - dismissProgress * 2.5)))
+        // Clear by ~40% of the drag so the feed is really visible, not dimmed. No Material
+        // blur: that is a per-frame GPU pass on the Watch and can look grey.
         .simultaneousGesture(dismissDrag)
         .modifier(CoverChrome(hidden: inCover))
         .accessibilityAction(named: "Close") { close() }
@@ -100,14 +107,14 @@ struct MediaViewer: View {
     private var activePage: some View {
         if media.count == 1 {
             // One attachment is not a pager: no sideways swipe at all.
-            MediaPage(media: media[0], title: title, caption: caption, isActive: true,
+            MediaPage(media: media[0], saved: copy(0), title: title, caption: caption, isActive: true,
                       closing: closing,
                       zoomed: $zoomed)
                 .ignoresSafeArea()
         } else {
             TabView(selection: $selection) {
                 ForEach(media.indices, id: \.self) { index in
-                    MediaPage(media: media[index], title: title, caption: caption,
+                    MediaPage(media: media[index], saved: copy(index), title: title, caption: caption,
                               isActive: selection == index,
                               closing: closing,
                               zoomed: selection == index ? $zoomed : .constant(false))
@@ -117,6 +124,10 @@ struct MediaViewer: View {
             .tabViewStyle(.page(indexDisplayMode: .never))
             .ignoresSafeArea()
         }
+    }
+
+    private func copy(_ index: Int) -> SavedCopy? {
+        saved.indices.contains(index) ? saved[index] : nil
     }
 
     private var counter: some View {
@@ -155,11 +166,12 @@ struct MediaViewer: View {
         neighbourPrefetch?.cancel()
         guard media.count > 1 else { return }
         let urls = [index - 1, index + 1]
-            .filter { media.indices.contains($0) && media[$0].type == .photo }
+            .filter { media.indices.contains($0) && media[$0].type == .photo && copy($0) == nil }
             .filter { LinkSpeed.prefersFullPhoto(media[$0]) }
             .map { media[$0].fullURL }
         guard !urls.isEmpty else { return }
-        neighbourPrefetch = ImageLoader.shared.prefetch(urls, maxPixel: 1200)
+        let pixels = media.indices.contains(index) ? LinkSpeed.fullPixels(media[index]) : 1200
+        neighbourPrefetch = ImageLoader.shared.prefetch(urls, maxPixel: pixels)
     }
 
     /// 0 at rest, 1 after a full-height drag (drives the background fade).
@@ -237,6 +249,7 @@ struct MediaViewer: View {
 /// Dispatches one page to the photo or the video/GIF view.
 private struct MediaPage: View {
     let media: XMedia
+    var saved: SavedCopy?
     var title: String?
     var caption: String?
     let isActive: Bool
@@ -247,10 +260,10 @@ private struct MediaPage: View {
     var body: some View {
         switch media.type {
         case .photo:
-            MediaPhotoPage(media: media, isActive: isActive, closing: closing,
+            MediaPhotoPage(media: media, saved: saved?.file, isActive: isActive, closing: closing,
                            zoomed: $zoomed)
         case .video, .gif:
-            MediaVideoPage(media: media, title: title, caption: caption, isActive: isActive,
+            MediaVideoPage(media: media, saved: saved, title: title, caption: caption, isActive: isActive,
                            closing: closing)
         }
     }
@@ -261,6 +274,8 @@ private struct MediaPage: View {
 /// toggles between 1× and 2.5× (centred).
 private struct MediaPhotoPage: View {
     let media: XMedia
+    /// The saved photo: opened from disk, whatever the connection.
+    var saved: URL?
     let isActive: Bool
     let closing: Bool
     @Binding var zoomed: Bool
@@ -278,18 +293,41 @@ private struct MediaPhotoPage: View {
     private var feed: (url: URL, maxPixel: Int) { ImageLoader.feedImage(for: media) }
 
     private var target: (url: URL, maxPixel: Int) {
-        wantsFull ? (media.fullURL, 1200) : feed
+        if let saved { return (saved, fullPixels) }
+        return wantsFull ? (media.fullURL, fullPixels) : feed
     }
+
+    /// Never smaller than what the feed already decoded: a tall screenshot is 1400 px
+    /// there, and the "full" copy used to replace it with a softer one.
+    private var fullPixels: Int { LinkSpeed.fullPixels(media) }
+    /// Bumped by a tap on a photo that did not load.
+    @State private var attempt = 0
+    @State private var loadFailed = false
 
     var body: some View {
         GeometryReader { geo in
             RemoteImage(url: target.url, maxPixel: target.maxPixel, contentMode: .fit,
-                        fallbackURL: feed.url, fallbackMaxPixel: feed.maxPixel)
+                        fallbackURL: feed.url, fallbackMaxPixel: feed.maxPixel,
+                        onFailure: { loadFailed = $0 })
+                .id(attempt)
                 .frame(width: geo.size.width, height: geo.size.height)
                 .scaleEffect(zoom)
                 .offset(clamped(offset, in: geo.size))
                 .gesture(panGesture(in: geo.size), including: zoom > 1 ? GestureMask.all : GestureMask())
-                .onTapGesture { toggleZoom() }
+                .onTapGesture {
+                    if loadFailed { loadFailed = false; attempt += 1 } else { toggleZoom() }
+                }
+                .overlay(alignment: .bottom) {
+                    if loadFailed {
+                        Text("Couldn't load. Tap to retry.")
+                            .font(.caption2)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 4)
+                            .background(Color.black.opacity(0.65), in: Capsule())
+                            .padding(.bottom, 24)
+                            .allowsHitTesting(false)
+                    }
+                }
                 // Only when it really changed: a write per page appearance is an
                 // extra layout pass in the middle of the open animation.
                 .onAppear { if container != geo.size { container = geo.size } }
@@ -381,11 +419,21 @@ private struct MediaPhotoPage: View {
 /// end of a video, or on a tap), so two sets overlapped (device, 2026-11-18).
 private struct MediaVideoPage: View {
     let media: XMedia
+    /// The saved video and its still: played from disk.
+    var saved: SavedCopy?
     var title: String?
     var caption: String?
     let isActive: Bool
     /// The viewer is closing: the player lets go of the crown on the way out.
     let closing: Bool
+
+    /// What is played: the saved file under the attachment's own kind, so a saved GIF
+    /// still loops silently instead of playing once as a "video".
+    private var source: XMedia {
+        guard let saved else { return media }
+        return XMedia(id: media.id + "-saved", type: media.type, url: saved.file,
+                      width: media.width, height: media.height, altText: media.altText)
+    }
 
     @StateObject private var playback = VideoPlayback()
     @State private var volumeHUD: Double?
@@ -436,7 +484,7 @@ private struct MediaVideoPage: View {
             if closing { playback.stop() }
         }
         .onAppear {
-            if isActive { playback.start(media, title: title, caption: caption) }
+            if isActive { playback.start(source, title: title, caption: caption) }
         }
         .onDisappear {
             playback.teardown()
@@ -444,7 +492,7 @@ private struct MediaVideoPage: View {
         }
         .onChange(of: isActive) { _, active in
             if active {
-                playback.start(media, title: title, caption: caption)
+                playback.start(source, title: title, caption: caption)
             } else {
                 playback.stop()
             }
@@ -500,8 +548,9 @@ private struct MediaVideoPage: View {
     }
 
     private var poster: some View {
+        // The very image the feed shows (same URL and size = already decoded).
         let feed = ImageLoader.feedImage(for: media)
-        return RemoteImage(url: media.thumbnailURL, maxPixel: 900, contentMode: .fit,
+        return RemoteImage(url: saved?.poster ?? feed.url, maxPixel: feed.maxPixel, contentMode: .fit,
                            fallbackURL: feed.url, fallbackMaxPixel: feed.maxPixel)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .allowsHitTesting(false)
@@ -576,10 +625,16 @@ private struct CoverChrome: ViewModifier {
 /// the watch screen, so the 1200 px version is only fetched when it will not
 /// crawl down a slow (Bluetooth-relayed) connection.
 enum LinkSpeed {
+    static func fullPixels(_ media: XMedia) -> Int { max(1200, ImageLoader.feedImage(for: media).maxPixel) }
+
     static func prefersFullPhoto(_ media: XMedia) -> Bool {
-        if ImageLoader.shared.cached(media.fullURL, maxPixel: 1200) != nil { return true }
-        let pixels = media.width * media.height
-        guard pixels > 0 else { return true }
+        if ImageLoader.shared.cached(media.fullURL, maxPixel: fullPixels(media)) != nil { return true }
+        // What is downloaded is X's "medium" copy (1200 px on the long side), not the
+        // original: a 12 MP photo was judged four to ten times heavier than it is.
+        let longest = Double(max(media.width, media.height))
+        guard longest > 0 else { return true }
+        let scale = min(1, 1200 / longest)
+        let pixels = Double(media.width * media.height) * scale * scale
         // Within ~3 s on the measured link; with no measurement yet, the feed copy
         // (it was "fetch the 1200 px one" before, i.e. unknown counted as fast).
         return !LinkBudget.isTooSlow(bytes: Double(pixels) * LinkBudget.bytesPerPixel, seconds: 3)

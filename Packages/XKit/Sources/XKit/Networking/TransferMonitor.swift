@@ -31,6 +31,10 @@ public final class TransferMonitor: @unchecked Sendable {
     private var activeIDs = Set<UUID>()
     private var bytesReceived: Int64 = 0
     private var events: [Event] = []
+    /// The last window that moved enough bytes to say something about the link.
+    private var measured: (rate: Double, at: Date)?
+    /// Less than this is dominated by latency, not by bandwidth.
+    private static let meaningfulBytes: Int64 = 12_000
 
     public init() {}
 
@@ -50,6 +54,7 @@ public final class TransferMonitor: @unchecked Sendable {
         let now = Date()
         events.append(Event(date: now, bytes: Int64(bytes)))
         prune(now)
+        measure(now)
     }
 
     /// Records a transfer measured outside the transport (the image loader's own
@@ -67,6 +72,18 @@ public final class TransferMonitor: @unchecked Sendable {
         events.append(Event(date: now.addingTimeInterval(-span), bytes: 0))
         events.append(Event(date: now, bytes: Int64(bytes)))
         prune(now)
+        measure(now)
+    }
+
+    /// The link speed of the last real transfer, for decisions ("can this link carry the
+    /// full-size photo?"). `snapshot()` is a live readout that falls to 0 a moment after
+    /// the traffic stops, which made every photo opened after a pause look like it was on
+    /// a dead link. nil = nothing measured within `maxAge`.
+    public func sustainedBytesPerSecond(maxAge: TimeInterval = 120) -> Double? {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let measured, Date().timeIntervalSince(measured.at) <= maxAge else { return nil }
+        return measured.rate
     }
 
     public func end(_ id: UUID) {
@@ -80,12 +97,7 @@ public final class TransferMonitor: @unchecked Sendable {
         defer { lock.unlock() }
         let now = Date()
         prune(now)
-        let recent = events.reduce(Int64(0)) { $0 + $1.bytes }
-        var rate = 0.0
-        if recent > 0, let first = events.first?.date {
-            let span = min(Self.window, max(Self.minimumSpan, now.timeIntervalSince(first)))
-            rate = Double(recent) / span
-        }
+        let rate = windowRate(now).rate
         return Snapshot(activeRequests: activeIDs.count, bytesReceived: bytesReceived, bytesPerSecond: rate)
     }
 
@@ -95,6 +107,20 @@ public final class TransferMonitor: @unchecked Sendable {
         if bps >= 999_500 { return String(format: "%.1f MB/s", bps / 1_000_000) }
         if bps < 1_000 { return "\(Int(bps.rounded())) B/s" }
         return "\(Int((bps / 1_000).rounded())) KB/s"
+    }
+
+    /// Must be called with the lock held.
+    private func windowRate(_ now: Date) -> (rate: Double, bytes: Int64) {
+        let recent = events.reduce(Int64(0)) { $0 + $1.bytes }
+        guard recent > 0, let first = events.first?.date else { return (0, 0) }
+        let span = min(Self.window, max(Self.minimumSpan, now.timeIntervalSince(first)))
+        return (Double(recent) / span, recent)
+    }
+
+    /// Must be called with the lock held.
+    private func measure(_ now: Date) {
+        let (rate, bytes) = windowRate(now)
+        if bytes >= Self.meaningfulBytes { measured = (rate, now) }
     }
 
     /// Must be called with the lock held.

@@ -76,17 +76,18 @@ final class PostStateStore: ObservableObject {
                            retweetCount: t.retweetCount, bookmarked: t.bookmarked)
         guard let o = overrides[t.id] else {
             // No optimistic state on this device any more (e.g. the app was killed), but
-            // a replayed offline tap reached X: the post data predates it.
+            // a replayed offline tap reached X (the post data predates it) or is still
+            // waiting in the queue: either way the reader already tapped it.
             var s = server
-            if let liked = confirmed[Key(kind: .like, tweetId: t.id)], liked != server.liked {
+            if let liked = known(.like, t.id), liked != server.liked {
                 s.liked = liked
                 s.likeCount = max(0, s.likeCount + (liked ? 1 : -1))
             }
-            if let rt = confirmed[Key(kind: .retweet, tweetId: t.id)], rt != server.retweeted {
+            if let rt = known(.retweet, t.id), rt != server.retweeted {
                 s.retweeted = rt
                 s.retweetCount = max(0, s.retweetCount + (rt ? 1 : -1))
             }
-            if let bm = confirmed[Key(kind: .bookmark, tweetId: t.id)], bm != server.bookmarked {
+            if let bm = known(.bookmark, t.id), bm != server.bookmarked {
                 s.bookmarked = bm
             }
             return s
@@ -95,6 +96,16 @@ final class PostStateStore: ObservableObject {
             return server
         }
         return o
+    }
+
+    /// What the reader wants for a post beyond its own data: a tap still queued, else
+    /// what a sent tap established.
+    private func known(_ kind: PendingAction.Kind, _ tweetId: String) -> Bool? {
+        if pendingCount > 0,
+           let waiting = queue.last(where: { $0.kind == kind && $0.tweetId == tweetId && belongsToActive($0) }) {
+            return waiting.on
+        }
+        return confirmed[Key(kind: kind, tweetId: tweetId)]
     }
 
     /// Clears the optimistic state (account switch / logout). The queue is kept
@@ -178,8 +189,16 @@ final class PostStateStore: ObservableObject {
 
     /// Sends the latest wanted state until X agrees with it.
     private func drive(_ key: Key, client: XClient, account: String?) async {
-        defer { running.remove(key) }
+        defer {
+            running.remove(key)
+            // The account changed while this worker was sending: a tap made since then
+            // (by the new account) found it "running" and nobody would ever send it.
+            if account != accountId, let want = desired[key], let client = self.client {
+                request(key, on: want, client: client)
+            }
+        }
         while let want = desired[key] {
+            guard account == accountId else { return }
             if want == confirmed[key] {
                 desired[key] = nil
                 // Toggled back before anything was sent: nothing queued may linger.

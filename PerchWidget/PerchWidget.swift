@@ -32,6 +32,8 @@ struct PerchComplicationProvider: TimelineProvider {
     }
 
     func getSnapshot(in context: Context, completion: @escaping (ComplicationEntry) -> Void) {
+        // The gallery shows what it can look like, not an empty bird.
+        if context.isPreview { completion(placeholder(in: context)); return }
         completion(ComplicationEntry(date: Date(), snapshot: AppGroup.loadSnapshot() ?? .empty))
     }
 
@@ -68,6 +70,8 @@ struct ComplicationView: View {
             }
         }
         .containerBackground(for: .widget) { Color.clear }
+        // The number on the face is what was tapped: open on it. Nothing unread = the feed.
+        .widgetURL(entry.snapshot.unread > 0 ? URL(string: "perch://notifications") : nil)
     }
 
     // MARK: Circular — bird + unread count
@@ -99,6 +103,15 @@ struct ComplicationView: View {
                 Text(entry.snapshot.author ?? "Perch")
                     .font(.headline)
                     .lineLimit(1)
+                // When this post arrived, so an old one does not pass for a new one.
+                if !trimmedText.isEmpty {
+                    Spacer(minLength: 2)
+                    Text(entry.snapshot.updated, style: .time)
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .layoutPriority(1)
+                }
             }
             Text(bodyText)
                 .font(.caption2)
@@ -119,7 +132,8 @@ struct ComplicationView: View {
         Image(systemName: "bird.fill")
             .font(.title3)
             .widgetLabel {
-                Text(entry.snapshot.unread > 0 ? "\(entry.snapshot.unread) unread" : "Perch")
+                Text(entry.snapshot.isSignedOut ? "Not logged in"
+                     : entry.snapshot.unread > 0 ? "\(entry.snapshot.unread) unread" : "Perch")
             }
     }
 
@@ -130,6 +144,7 @@ struct ComplicationView: View {
     }
 
     private var bodyText: String {
+        if entry.snapshot.isSignedOut { return "Log in on your iPhone" }
         if !trimmedText.isEmpty { return trimmedText }
         // `unread` is the notification badge, not a count of new posts.
         let n = entry.snapshot.unread
@@ -137,6 +152,7 @@ struct ComplicationView: View {
     }
 
     private var inlineSuffix: String {
+        if entry.snapshot.isSignedOut { return ": not logged in" }
         if entry.snapshot.unread > 0 { return ": \(entry.snapshot.unread) unread" }
         if let author = entry.snapshot.author, !author.isEmpty { return ": " + author }
         return ""

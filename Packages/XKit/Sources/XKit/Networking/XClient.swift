@@ -340,6 +340,9 @@ public actor LiveXClient: XClient {
             if let toggles { items.append(("fieldToggles", toggles.encodedString())) }
             url = url.withStrictQuery(items)
         }
+        // The answer belongs to the account this was sent for: after a switch, a late
+        // "not authenticated" must not mark the new, healthy account as expired.
+        let sentWith = await store.credentials?.authToken
         let json = try await perform(method: post ? "POST" : "GET", url: url, body: body, contentType: "application/json",
                                      bearer: config.bearer, label: op.rawValue,
                                      isRead: !info.isMutation, graphQL: true)
@@ -353,8 +356,8 @@ public actor LiveXClient: XClient {
                                                   isMutation: info.isMutation) {
             // A body-level "not authenticated" must reach the store exactly like a 401,
             // or the banner and the iPhone's repair path never learn the session died.
-            if case .unauthorized = bodyError, let creds = await store.credentials {
-                await store.markSessionExpired(forAuthToken: creds.authToken)
+            if case .unauthorized = bodyError, let sentWith {
+                await store.markSessionExpired(forAuthToken: sentWith)
             }
             throw bodyError
         }
@@ -462,7 +465,12 @@ public actor LiveXClient: XClient {
             }
 
             let reset = (resp.value(forHTTPHeaderField: "x-rate-limit-reset")).flatMap(TimeInterval.init)
-            let until = await limiter.didReceive(key: bucket, status: status, resetEpoch: reset)
+            // X also reports its rate limit as body code 88 on a 200 or a 403. Treated as the
+            // 429 it is: a "200" cleared the backoff, so every refresh went straight back
+            // into the limit 350 ms later.
+            let limited = json["errors"].array.contains { $0["code"].int == 88 }
+            let until = await limiter.didReceive(key: bucket, status: limited ? 429 : status, resetEpoch: reset)
+            if limited { throw XError.rateLimited(until: until) }
 
             switch status {
             case 200..<300:
@@ -477,9 +485,10 @@ public actor LiveXClient: XClient {
                     if !budget.csrf, Self.ct0(from: resp) != nil { budget.csrf = true; continue }
                     throw XError.transactionRejected(errorText)
                 }
-                // No body and no X code: this is not "the endpoint changed", it is an
-                // anti-bot/edge refusal. Retrying is the honest remedy.
-                if codes.isEmpty, errorText.isEmpty, data.isEmpty {
+                // No X error in the body (empty, `{}`, or a Cloudflare page): this is not "the
+                // endpoint changed", it is an anti-bot/edge refusal. Retrying is the honest
+                // remedy.
+                if codes.isEmpty, errorText.isEmpty {
                     throw XError.refused
                 }
                 throw XError.forbidden(errorText)

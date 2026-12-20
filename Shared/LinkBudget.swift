@@ -11,11 +11,10 @@ enum LinkBudget {
     /// Below this the link is a slow (Bluetooth-relayed) one.
     static let slowBytesPerSecond = 40_000.0
 
-    /// Measured throughput over the last moments (API calls and image downloads);
-    /// nil when there is no recent sample — "nothing measured", not "no bandwidth".
+    /// Throughput of the last real transfer (API calls and image downloads); nil when
+    /// there is no sample from the last two minutes: "nothing measured", not "no bandwidth".
     static var bytesPerSecond: Double? {
-        let rate = TransferMonitor.shared.snapshot().bytesPerSecond
-        return rate > 1 ? rate : nil
+        TransferMonitor.shared.sustainedBytesPerSecond()
     }
 
     /// True when `bytes` would take longer than `seconds`, or when the speed is simply

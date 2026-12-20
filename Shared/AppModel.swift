@@ -56,6 +56,9 @@ final class AppModel: ObservableObject {
     private var viewerTask: Task<Void, Never>?
     private var viewerLoadToken: UUID?
     private var lastBadgeFetch: Date = .distantPast
+    private var refreshingEndpoints = false
+    /// Bumped when the notifications were marked as seen.
+    private var badgeStamp = 0
     /// Never poll X more often than this in the background.
     static let pollInterval: TimeInterval = 15 * 60
     #if DEBUG
@@ -187,27 +190,16 @@ final class AppModel: ObservableObject {
         let id = await store.upsertAccount(creds, user: previous?.user)
         rebuildClient()
         await reloadState()                  // starts the profile fetch (unless cached)
-        await viewerTask?.value
-        // A cached profile proves nothing about the new cookies, so "verified" is only
-        // reported after X answers one authenticated request. Without this, restoring a
-        // cached account reported success while the session was already dead.
+        // Non-nil = this login fetched the profile over the network (nil = it was cached).
+        let profileFetch = viewerTask
+        await profileFetch?.value
+        // "Verified" needs one authenticated answer from X. A profile fetched just now is
+        // that answer; a cached one proves nothing about the new cookies, so it is probed
+        // (restoring a cached account used to report success on a dead session).
+        var confirmed = profileFetch != nil && viewer != nil && viewerError == nil
         var probe: XError?
-        var probeAnswered = false
-        do {
-            _ = try await client.badgeCounts()
-            probeAnswered = true
-        } catch {
-            switch XError.from(error) {
-            case .unauthorized:
-                probe = .unauthorized       // definitive: the session is dead
-                probeAnswered = true
-            case .network, .rateLimited, .server:
-                probe = XError.from(error)  // real verdict from X/the network
-            default:
-                // A missing/renamed operation or a refused endpoint says nothing about
-                // the session: do not turn a good login into "couldn't confirm".
-                break
-            }
+        if !confirmed {
+            (confirmed, probe) = await probeSession()
         }
         // Signing material makes some endpoints (search) work; best effort.
         Task { try? await self.refreshMaterial() }
@@ -221,8 +213,36 @@ final class AppModel: ObservableObject {
             await reloadState()
             return .rejected
         }
-        if probeAnswered, probe == nil, viewer != nil, activeAccountId == id { return .verified }
-        return .unverified(probe ?? viewerError ?? .network("Couldn't confirm the session yet"))
+        if confirmed, viewer != nil, activeAccountId == id { return .verified }
+        return .unverified(probe ?? viewerError ?? .refused)
+    }
+
+    /// One authenticated request. The badge is the cheapest; when X no longer knows that
+    /// query (its ID moved) the answer says nothing about the session, so the profile is
+    /// asked for instead. The error is X's own, never an invented one.
+    private func probeSession() async -> (confirmed: Bool, error: XError?) {
+        do {
+            _ = try await client.badgeCounts()
+            return (true, nil)
+        } catch {
+            let e = XError.from(error)
+            switch e {
+            case .unauthorized, .network, .rateLimited, .server: return (false, e)
+            default: break
+            }
+        }
+        do {
+            _ = try await client.viewer()
+            return (true, nil)
+        } catch {
+            return (false, XError.from(error))
+        }
+    }
+
+    /// Asks X about a login it could not confirm earlier ("not confirmed yet").
+    func recheckViewer() {
+        guard canBrowse, viewer == nil, !sessionExpired else { return }
+        startViewerLoad()
     }
 
     /// Switches the device-local active account. The other device keeps its own.
@@ -331,6 +351,30 @@ final class AppModel: ObservableObject {
         if let lastError { throw lastError }
     }
 
+    /// X renames its private endpoints every few weeks (9 of 22 between 2026-11-17 and
+    /// 12-20), and a stale one fails as "endpoint changed" until someone presses a button.
+    /// The iPhone checks in the background when its list is older than two days, at most
+    /// twice a day; the sync then hands the new list to the Watch.
+    func refreshEndpointsIfStale() async {
+        guard isLoggedIn, !refreshingEndpoints else { return }
+        let key = "perch.endpoints.lastAutoRefresh"
+        let last = UserDefaults.standard.object(forKey: key) as? Date ?? .distantPast
+        guard Date().timeIntervalSince(last) > 12 * 3600 else { return }
+        let updated = ISO8601DateFormatter().date(from: endpointsUpdatedAt) ?? .distantPast
+        guard Date().timeIntervalSince(updated) > 48 * 3600 else { return }
+        refreshingEndpoints = true
+        defer { refreshingEndpoints = false }
+        UserDefaults.standard.set(Date(), forKey: key)
+        do {
+            let found = try await EndpointDiscovery().discover(base: await store.config)
+            await store.setConfig(found)
+            await reloadState()
+        } catch {
+            await RequestLog.shared.record(method: "-", url: nil, status: nil, durationMs: 0,
+                                           note: "automatic endpoint refresh failed: \(error)")
+        }
+    }
+
     func refreshMaterial() async throws {
         try await materialProvider.material(force: true)
         await reloadMaterialSummary()
@@ -348,11 +392,16 @@ final class AppModel: ObservableObject {
     func refreshBadge(force: Bool = false) async {
         guard canBrowse else { return }
         guard force || Date().timeIntervalSince(lastBadgeFetch) > Self.pollInterval else { return }
+        let stamp = badgeStamp
+        let account = activeAccountId
         do {
             let b = try await client.badgeCounts()
+            // Read or switched while this was in flight: the answer is about the past.
+            guard stamp == badgeStamp, account == activeAccountId else { return }
             lastBadgeFetch = Date()
             if b != badge { badge = b }
         } catch {
+            guard account == activeAccountId else { return }
             // Retry in a minute, not in fifteen (a single failure used to freeze it).
             lastBadgeFetch = Date().addingTimeInterval(-Self.pollInterval + 60)
         }
@@ -362,9 +411,12 @@ final class AppModel: ObservableObject {
         // Mark on X first: zeroing locally and swallowing the failure made the badge
         // come back on the next poll (the user had already read the list).
         guard let topCursor, !topCursor.isEmpty else { return }
+        let account = activeAccountId
         do { try await client.markNotificationsSeen(topCursor: topCursor) }
         catch { return }
-        badge.notifications = 0
+        guard account == activeAccountId else { return }
+        badgeStamp += 1
+        if badge.notifications != 0 { badge.notifications = 0 }
     }
 }
 
@@ -377,6 +429,8 @@ extension AppModel {
             credentials: XCredentials(authToken: "debug-auth-token", ct0: "debug-ct0", twid: "u=\(viewer.id)"),
             user: viewer)
         self.client = client
+        posts.attach(client)
+        posts.setAccount(account.id)
         accounts = [account]
         activeAccountId = account.id
         isLoggedIn = true

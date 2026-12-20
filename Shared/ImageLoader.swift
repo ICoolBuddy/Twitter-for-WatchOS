@@ -218,9 +218,6 @@ final class ImageLoader: @unchecked Sendable {
         }
     }
 
-    func purge() { cache.removeAllObjects() }
-
-
     private func key(_ url: URL, _ px: Int) -> NSString { "\(px)|\(url.absoluteString)" as NSString }
 
     /// Cheap synchronous check used by prefetch to avoid downloading bytes that are
@@ -376,6 +373,8 @@ struct RemoteImage: View {
     /// Shown in the first frame and kept until the full image arrives.
     var fallbackURL: URL? = nil
     var fallbackMaxPixel: Int = 300
+    /// Told when the image could not be loaded (and when a new attempt starts).
+    var onFailure: ((Bool) -> Void)? = nil
 
     @State private var image: CGImage?
     @State private var placeholder: CGImage?
@@ -384,7 +383,8 @@ struct RemoteImage: View {
     private static let placeholderPixels = 200
 
     init(url: URL?, placeholderURL: URL? = nil, maxPixel: Int = 300, contentMode: ContentMode = .fill,
-         fallbackURL: URL? = nil, fallbackMaxPixel: Int = 300) {
+         fallbackURL: URL? = nil, fallbackMaxPixel: Int = 300, onFailure: ((Bool) -> Void)? = nil) {
+        self.onFailure = onFailure
         self.url = url
         self.placeholderURL = placeholderURL
         self.maxPixel = maxPixel
@@ -418,6 +418,7 @@ struct RemoteImage: View {
         }
         .clipped()
         .task(id: url) { await loadFull() }
+        .onChange(of: failed) { _, value in onFailure?(value) }
         .task(id: placeholderURL) { await loadPlaceholder() }
     }
 

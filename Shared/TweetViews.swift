@@ -40,6 +40,9 @@ enum Route: Hashable {
     case bookmarks
     case likes
     case saved
+    /// One saved post (by tweet id): a route like every other pushed screen, so the
+    /// corner back, the swipe and the system chevron all pop the same stack.
+    case savedPost(String)
     case messages
     case conversation(DMConversation)
     case settings
@@ -61,6 +64,7 @@ extension Route {
         case .bookmarks: return "Bookmarks"
         case .likes: return "Likes"
         case .saved: return "Saved"
+        case .savedPost: return "Saved post"
         case .messages: return "Messages"
         case .conversation: return "Message"
         case .settings: return "Settings"
@@ -101,6 +105,8 @@ struct TweetHeader: View {
     var avatarSize: CGFloat = Metrics.avatar
     var nameFont: Font = Metrics.nameFont
     var metaFont: Font = Metrics.metaFont
+    /// A saved copy of the avatar (Saved posts): shown instead of asking the network.
+    var localAvatar: URL? = nil
     #if os(watchOS)
     @AppStorage(PerchSettings.textSize) private var textSizeRaw = PerchTextSize.medium.rawValue
 
@@ -119,7 +125,14 @@ struct TweetHeader: View {
 
     var body: some View {
         HStack(alignment: .center, spacing: 8) {
-            Avatar(user: tweet.author, size: avatarSize)
+            if let localAvatar {
+                RemoteImage(url: localAvatar, maxPixel: Int(avatarSize * 2.5))
+                    .frame(width: avatarSize, height: avatarSize)
+                    .clipShape(Circle())
+                    .accessibilityHidden(true)
+            } else {
+                Avatar(user: tweet.author, size: avatarSize)
+            }
             VStack(alignment: .leading, spacing: 1) {
                 HStack(spacing: 3) {
                     Text(tweet.author.name)
@@ -423,8 +436,8 @@ struct PostActionRow: View {
         .onAppear {
             guard failedReply == nil, tooLongMessage == nil,
                   let saved = DraftStore.failed(replyTo: tweet.id) else { return }
-            if DraftStore.isTooLong(tweet.id) {
-                tooLongMessage = "Draft too long — not sent"
+            if let why = TweetText.tooLong(saved) {
+                tooLongMessage = why
             } else {
                 failedReply = saved
             }
@@ -461,6 +474,7 @@ struct PostActionRow: View {
         .buttonStyle(.swipeSafe)
         .frame(maxWidth: .infinity)
         .accessibilityLabel(s.retweeted ? "Undo repost" : "Repost")
+        .accessibilityValue(s.retweetCount > 0 ? "\(s.retweetCount)" : "")
     }
 
     private func likeButton(_ s: PostStateStore.State) -> some View {
@@ -472,6 +486,7 @@ struct PostActionRow: View {
         .buttonStyle(.swipeSafe)
         .frame(maxWidth: .infinity)
         .accessibilityLabel(s.liked ? "Unlike" : "Like")
+        .accessibilityValue(s.likeCount > 0 ? "\(s.likeCount)" : "")
     }
 
     private func bookmarkButton(_ s: PostStateStore.State) -> some View {
@@ -612,7 +627,7 @@ struct ErrorStateView: View {
                 #endif
             // One remedy per error: XKit decided which one fits (`XError.recovery`).
             case .refreshEndpoints:
-                Button(working ? "Refreshing…" : "Refresh endpoints", action: SwipeGuard.run {
+                Button(working ? "Updating…" : "Update endpoints", action: SwipeGuard.run {
                     recover { try await app.refreshEndpoints() }
                 })
                 .frame(maxWidth: .infinity)
@@ -699,9 +714,9 @@ struct PagingFooter<Item: Identifiable & Hashable>: View {
             .padding(.vertical, 6)
         } else if list.showsEnd {
             VStack(spacing: 2) {
-                Image(systemName: "checkmark.circle")
+                Image(systemName: list.stoppedAtCap ? "arrow.up.circle" : "checkmark.circle")
                     .font(.system(size: 14))
-                Text("That's everything")
+                Text(list.stoppedAtCap ? "That's a lot of posts" : "That's everything")
                     .font(.system(size: 12, weight: .semibold))
                 if list.stoppedAtCap {
                     Text("Pull down at the top for newer posts.")

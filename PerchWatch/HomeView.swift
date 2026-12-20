@@ -63,6 +63,12 @@ struct HomeView: View {
                 place.topInset = g.width
                 place.viewportHeight = g.height
             }
+            // A Bool, so it fires twice per trip and not on every scrolled pixel.
+            .onScrollGeometryChange(for: Bool.self) { geo in
+                geo.contentOffset.y + geo.contentInsets.top < 60
+            } action: { _, atTop in
+                place.atTop = atTop
+            }
             #if DEBUG
             .overlay(alignment: .topTrailing) {
                 Text(verbatim: "place")
@@ -84,9 +90,13 @@ struct HomeView: View {
                 // Like X: newer posts above the ones already loaded, never a reload.
                 await list.refreshNewer()
                 // One refresh refreshes both timelines (the other is off screen most
-                // of the time, so this is the only refresh it would get).
-                await refreshOther?()
-                await app.posts.flush(client: app.client)
+                // of the time, so this is the only refresh it would get), but this feed
+                // does not wait for it: the new posts are already here.
+                let other = refreshOther
+                Task {
+                    await app.posts.flush(client: app.client)
+                    await other?()
+                }
                 // A refresh the reader asked for brings the new posts into view;
                 // animated, and a no-op when the pull already left the list at the top.
                 withAnimation(.easeOut(duration: 0.25)) {
@@ -101,7 +111,8 @@ struct HomeView: View {
                                           visibility: visibility, key: taskKey)
                 setup.configure(client: app.client, scope: app.homeCacheScope(kind))
                 // The disk cache is read off the main thread, before the first fetch.
-                setup.seed(await TimelineDiskCache.loadAsync(app.homeCacheScope(kind)))
+                setup.seed(await TimelineDiskCache.loadAsync(app.homeCacheScope(kind)),
+                   savedAt: TimelineDiskCache.savedAt(app.homeCacheScope(kind)))
                 await setup.start(client: app.client, posts: app.posts,
                                   autoRefreshOnOpen: autoRefreshOnOpen)
             }
@@ -173,7 +184,7 @@ struct HomeView: View {
         // "Offline", which sent the reader looking at their connection for nothing.
         if case .network = e {
             guard let d = list.lastUpdated else { return "Offline · cached posts" }
-            return "Offline · updated \(RelativeTime.short(d)) ago"
+            return "Offline · updated \(RelativeTime.ago(d))"
         }
         return e.localizedDescription
     }
@@ -240,6 +251,9 @@ final class FeedPlace {
     var liveDepth: CGFloat = 0
     /// The scroll view's visible height (what "on screen" means for a row frame).
     var viewportHeight: CGFloat = 0
+    /// The reader is at the top of the feed: only then may an automatic refresh put new
+    /// posts above what is on screen.
+    var atTop = true
     /// The scroll view's top inset (under the toolbar): where reading starts.
     var topInset: CGFloat = 0
     /// Posts the reader has had on screen in this feed (see `FeedSeen`).
@@ -311,8 +325,10 @@ final class FeedSeen {
 }
 
 /// Whether a feed page is the one on screen, readable from closures stored earlier.
+/// Off until a page is really shown: it used to start "visible", so every cold launch
+/// also downloaded the images of the feed nobody had opened.
 final class PageVisibility {
-    var isActive = true
+    var isActive = false
 }
 
 /// Launch gate for the intro animation.

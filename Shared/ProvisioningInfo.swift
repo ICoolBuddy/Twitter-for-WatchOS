@@ -1,9 +1,9 @@
 import Foundation
 import XKit
 
-/// The sideloaded app is signed with a free Apple ID, whose provisioning profile
-/// expires after 7 days. When it does, the app stops launching — and until now
-/// nothing in the app said a word about it.
+/// A sideloaded app stops launching when its provisioning profile expires (7 days with a
+/// free Apple ID, a year with a paid certificate). Nothing else warns about it, so Perch
+/// does, but only once the date is near.
 ///
 /// The expiry is in the bundle's `embedded.mobileprovision`: a CMS envelope around
 /// an XML plist. Only the XML is needed, so this reads the slice between `<?xml`
@@ -16,22 +16,21 @@ enum ProvisioningInfo {
         var daysLeft: Int? {
             guard let expiresAt else { return nil }
             let seconds = expiresAt.timeIntervalSinceNow
-            // An expiry 6 hours ago must read "expired", not "expires today" (ceil(-0.25)
-            // is 0 in integer terms).
             guard seconds > 0 else { return -1 }
-            return Int(ceil(seconds / 86_400))
+            return Int(seconds / 86_400)
         }
     }
 
     /// Resolved once: the profile does not change while the app runs.
     static let current: Info = load()
 
-    /// Nil when the bundle has no profile (a store build) — the caller shows nothing.
-    static func reminder() -> String? {
-        guard let left = current.daysLeft else { return nil }
-        if left < 0 { return "Signature expired" }
-        if left == 0 { return "Signature expires today" }
-        return "\(left) day\(left == 1 ? "" : "s") left"
+    /// Nil while there is nothing to do: no profile (a store build), or an expiry that is
+    /// more than `days` away ("365 days left" on every visit is noise).
+    static func reminder(within days: Int = 14) -> String? {
+        guard let left = current.daysLeft, left <= days else { return nil }
+        if left < 0 { return "Perch's signature expired. Reinstall it." }
+        if left == 0 { return "Perch stops opening today. Reinstall it." }
+        return "Reinstall Perch within \(left) day\(left == 1 ? "" : "s")"
     }
 
     static func isUrgent(urgentBelow days: Int = 2) -> Bool {

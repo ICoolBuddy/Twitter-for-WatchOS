@@ -11,16 +11,23 @@ struct ComplicationSnapshot: Codable, Equatable, Sendable {
     var author: String?
     var text: String?
     var updated: Date
+    /// Nobody is logged in. Optional: snapshots written by older builds lack it.
+    var signedOut: Bool?
 
-    init(unread: Int = 0, author: String? = nil, text: String? = nil, updated: Date = Date()) {
+    var isSignedOut: Bool { signedOut == true }
+
+    init(unread: Int = 0, author: String? = nil, text: String? = nil, updated: Date = Date(),
+         signedOut: Bool? = nil) {
+        self.signedOut = signedOut
         self.unread = unread
         self.author = author
         self.text = text
         self.updated = updated
     }
 
-    /// Placeholder / logged-out state: just the bird, no numbers.
+    /// Nothing published yet: just the bird, no numbers.
     static let empty = ComplicationSnapshot()
+    static let signedOut = ComplicationSnapshot(signedOut: true)
 }
 
 /// App Group access shared by the Watch app and its complication extension.

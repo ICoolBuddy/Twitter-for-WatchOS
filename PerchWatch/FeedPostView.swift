@@ -9,11 +9,23 @@ struct MediaTarget: Identifiable {
     /// Shown in Now Playing for videos: the author, and the post text.
     var title: String? = nil
     var caption: String? = nil
+    /// The saved files behind `media` (same order), when the post is saved: opened
+    /// instead of the network copies, online or not.
+    var saved: [SavedCopy?] = []
+    /// Opened from inside the profile sheet. Decided once, when it opens: the live sheet
+    /// depth can change under a cover, and the viewer must not jump to another host.
+    var inSheet = false
     var id: String { media.map(\.id).joined(separator: ",") + "-\(startIndex)" }
     /// A video takes the crown (volume control) and needs the real presentation path
     /// so dismissing it re-hands the crown to the feed (S14); photos/GIFs can be an
     /// overlay, which is what lets the swipe-down reveal the feed.
     var hasVideo: Bool { media.contains { $0.type == .video } }
+}
+
+/// A saved attachment on disk: the photo, or the video with its still.
+struct SavedCopy: Hashable {
+    var file: URL
+    var poster: URL? = nil
 }
 
 /// App-wide full-screen media presentation. The viewer is drawn by a `MediaHost`
@@ -27,7 +39,7 @@ final class MediaPresenter: ObservableObject {
     /// True from the start of a present/dismiss until its transition is complete.
     /// Screens hold the crown while it is true (no timers): a focused view that
     /// is simply removed leaves the crown pointing nowhere.
-    @Published private(set) var isTransitioning = false
+    private(set) var isTransitioning = false
     /// How many sheets are above the root. Exactly one `MediaHost` draws at a
     /// time (a video would otherwise play twice).
     @Published private(set) var sheetDepth = 0
@@ -37,6 +49,8 @@ final class MediaPresenter: ObservableObject {
         // A finger lifted over an image at the end of a page swipe.
         guard !SwipeGuard.isActive else { return }
         guard self.target == nil else { return }
+        var target = target
+        target.inSheet = sheetDepth > 0
         beginTransition()
         withAnimation(.easeInOut(duration: 0.18), completionCriteria: .logicallyComplete) {
             self.target = target
@@ -104,14 +118,41 @@ struct MediaHost: View {
     @ObservedObject private var presenter = MediaPresenter.shared
 
     var body: some View {
-        if let target = presenter.target,
-           (root ? presenter.sheetDepth == 0 : presenter.sheetDepth > 0) {
-            MediaViewer(media: target.media, startIndex: target.startIndex,
-                        title: target.title, caption: target.caption,
-                        onClose: { presenter.close() })
+        // Photos and GIFs only: a video is a real cover (`mediaCover`), here too. Closing
+        // an overlaid video left the crown dead on the sheet, exactly like the root's S14.
+        if let target = presenter.target, target.inSheet != root, !target.hasVideo {
+            MediaViewer(target: target, onClose: { presenter.close() })
                 .transition(.opacity)
                 .zIndex(1)
                 .ignoresSafeArea()
+        }
+    }
+}
+
+extension View {
+    /// The full-screen cover for videos, on the root and inside the profile sheet.
+    /// Item-based: the cover keeps its content while it animates away (the old
+    /// `isPresented` form emptied it in the same instant).
+    func mediaCover(inSheet: Bool) -> some View { modifier(MediaCover(inSheet: inSheet)) }
+}
+
+private struct MediaCover: ViewModifier {
+    let inSheet: Bool
+    @ObservedObject private var presenter = MediaPresenter.shared
+
+    private var item: Binding<MediaTarget?> {
+        Binding(
+            get: {
+                guard let target = presenter.target, target.hasVideo, target.inSheet == inSheet else { return nil }
+                return target
+            },
+            set: { if $0 == nil { presenter.close() } }
+        )
+    }
+
+    func body(content: Content) -> some View {
+        content.fullScreenCover(item: item) { target in
+            MediaViewer(target: target, onClose: { presenter.close() }, inCover: true)
         }
     }
 }
@@ -186,12 +227,15 @@ struct FeedPostView: View {
     private var t: XTweet { tweet.displayed }
 
     // Compact ancestors use smaller type; the feed itself uses the Parrot sizes.
-    private var nameFont: Font { compact ? Font.system(size: 15, weight: .semibold) : Metrics.nameFont }
-    private var metaFont: Font { compact ? Font.system(size: 12) : Metrics.metaFont }
+    // All of it follows Settings > Text size, as the Saved list already did.
+    private var nameFont: Font {
+        compact ? .system(size: 15, weight: .semibold) : .system(size: 17 * textScale, weight: .bold)
+    }
+    private var metaFont: Font { .system(size: compact ? 12 : 15 * textScale) }
     private var bodyFont: Font {
         compact ? .system(size: 15) : .system(size: 19 * textScale)
     }
-    private var bannerFont: CGFloat { compact ? 12 : 13 }
+    private var bannerFont: CGFloat { compact ? 12 : 13 * textScale }
     private var lineFont: CGFloat { (compact ? 12 : 13) * textScale }
 
     var body: some View {
@@ -235,7 +279,7 @@ struct FeedPostView: View {
                             Text("\(v.compact) views")
                         }
                     }
-                    .font(.system(size: 12))
+                    .font(.system(size: 12 * textScale))
                     .foregroundStyle(.secondary)
                 }
                 if showActions {
@@ -278,22 +322,35 @@ struct FeedPostView: View {
                 .buttonStyle(.swipeSafe)
                 .accessibilityLabel("Open \(t.author.name)'s profile")
 
-                HStack(spacing: 3) {
-                    // The handle gives way first: the time must stay readable on 41 mm.
-                    Text("@" + t.author.screenName).lineLimit(1).truncationMode(.tail)
-                    if let d = t.createdAt {
-                        RelativeTimeText(date: d, prefix: "· ")
-                            .lineLimit(1)
-                            .fixedSize()
-                            .layoutPriority(1)
-                    }
+                // The handle and time open the post: a post with only a picture had no
+                // way to its page (date, replies, Save) at all.
+                if linkToPost, !compact {
+                    NavigationLink(value: Route.post(IdentifiedRoute(t))) { metaLine }
+                        .buttonStyle(.swipeSafe)
+                        .accessibilityHint("Opens the post")
+                } else {
+                    metaLine
                 }
-                .font(metaFont)
-                .foregroundStyle(.secondary)
-                .frame(maxWidth: .infinity, alignment: .leading)
             }
             Spacer(minLength: 0)
         }
+    }
+
+    private var metaLine: some View {
+        HStack(spacing: 3) {
+            // The handle gives way first: the time must stay readable on 41 mm.
+            Text("@" + t.author.screenName).lineLimit(1).truncationMode(.tail)
+            if let d = t.createdAt {
+                RelativeTimeText(date: d, prefix: "· ")
+                    .lineLimit(1)
+                    .fixedSize()
+                    .layoutPriority(1)
+            }
+        }
+        .font(metaFont)
+        .foregroundStyle(.secondary)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(Rectangle())
     }
 
     // MARK: Media
@@ -329,7 +386,7 @@ struct FeedPostView: View {
                 .frame(maxWidth: .infinity)
                 .accessibilityElement()
                 .accessibilityAddTraits(.isButton)
-                .accessibilityLabel("Open media")
+                .accessibilityLabel(m.altText ?? (m.type == .photo ? "Photo" : m.type == .gif ? "GIF" : "Video"))
                 // crown-lab: a stable handle for the media-viewer tests.
                 .accessibilityIdentifier("media.tile.\(t.id).0")
         }
@@ -340,7 +397,8 @@ struct FeedPostView: View {
     private func openMedia(_ media: [XMedia], at index: Int) {
         guard !SwipeGuard.isActive else { return }
         onMedia?(MediaTarget(media: media, startIndex: index,
-                             title: t.author.name, caption: t.text))
+                             title: t.author.name, caption: t.text,
+                             saved: SavedStore.shared.savedCopies(tweetID: t.id)))
     }
 
     private func gridTile(_ media: [XMedia], index: Int, wide: Bool) -> some View {
@@ -404,7 +462,7 @@ struct FeedPostView: View {
                 Image(systemName: "chevron.down")
                     .font(.system(size: 9, weight: .bold))
             }
-            .font(.system(size: 12, weight: .medium))
+            .font(.system(size: 12 * textScale, weight: .medium))
             .foregroundStyle(.secondary)
             .padding(.horizontal, 10)
             .padding(.vertical, 4)

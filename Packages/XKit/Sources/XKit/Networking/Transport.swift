@@ -251,20 +251,20 @@ public enum XError: Error, Sendable, Equatable, LocalizedError {
         switch self {
         case .notLoggedIn: return "Not logged in. Log in on your iPhone."
         case .unauthorized: return "Your X session expired. Please log in again."
-        case .forbidden(let m): return "X refused the request (403). \(m)"
-        case .refused: return "X refused the request (403). Try again in a moment."
-        case .transactionRejected(let m): return "X rejected the request signature (403). \(m)"
+        case .forbidden(let m): return m.isEmpty ? "X didn't allow this." : "X didn't allow this: \(m)"
+        case .refused: return "X turned the request away. Try again in a moment."
+        case .transactionRejected: return "X didn't accept Perch's signing key. Renew it below."
         case .accountChanged: return "The account changed while loading."
-        case .notFound: return "This X endpoint has changed (404). Refresh endpoints."
+        case .notFound: return "X changed something Perch relies on. Update Perch's endpoint list below."
         case .rateLimited(let until):
             if let until { return "Rate limited by X. Try again \(RelativeTime.short(until, future: true))." }
             return "Rate limited by X. Try again later."
-        case .server(let c): return "X server error (\(c))."
-        case .network(let m): return "Network error: \(m)"
+        case .server(let c): return "X is having trouble (\(c)). Try again in a moment."
+        case .network(let m): return m
         case .graphQL(let m): return m.first ?? "X returned an error."
-        case .missingOperation(let op): return "No query ID known for \(op). Refresh endpoints."
-        case .decoding(let m): return "Couldn't read X's response: \(m)"
-        case .schemaChanged(let m): return "X changed its API (\(m)). Refresh endpoints."
+        case .missingOperation, .schemaChanged:
+            return "X changed something Perch relies on. Update Perch's endpoint list below."
+        case .decoding: return "Perch couldn't read X's answer."
         }
     }
 
@@ -332,6 +332,13 @@ public enum XError: Error, Sendable, Equatable, LocalizedError {
 
 /// Tiny relative-time formatter suited to small screens ("3m", "2h", "5d").
 public enum RelativeTime {
+    /// "5m ago", "just now", and "on Nov 12" once it is a date ("Nov 12 ago" read wrong).
+    public static func ago(_ date: Date, now: Date = Date()) -> String {
+        let seconds = now.timeIntervalSince(date)
+        if seconds < 10 { return "just now" }
+        return seconds < 86_400 * 7 ? short(date, now: now) + " ago" : "on " + short(date, now: now)
+    }
+
     /// Created once: a `DateFormatter` per row render is expensive on the Watch.
     nonisolated(unsafe) private static let formatter: DateFormatter = {
         let f = DateFormatter()

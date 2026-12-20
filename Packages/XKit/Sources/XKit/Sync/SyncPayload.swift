@@ -78,11 +78,13 @@ public struct SyncPayload: Codable, Sendable, Equatable {
         case .logout:
             await store.wipe()
         case .update:
-            let hadActive = await store.activeAccountId != nil
+            let before = await store.activeAccountId
             if let accounts {
                 await store.replaceAccounts(accounts)
-                // First sync on a fresh Watch: adopt the iPhone's account, not `accounts.first`.
-                if !hadActive, let id = activeAccountId, accounts.contains(where: { $0.id == id }) {
+                // First sync on a fresh Watch, or the Watch's own account is gone from the
+                // iPhone: adopt the iPhone's account, not `accounts.first`.
+                let kept = before.map { id in accounts.contains { $0.id == id } } ?? false
+                if !kept, let id = activeAccountId, accounts.contains(where: { $0.id == id }) {
                     await store.setActiveAccount(id)
                 }
             } else if let credentials {

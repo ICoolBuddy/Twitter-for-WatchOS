@@ -9,7 +9,8 @@ struct NotificationsView: View {
     @State private var configuredKey: String?
     @State private var profileTarget: ProfileTarget?
     @State private var mediaTarget: MediaTarget?
-    @State private var kind: NotificationKind = .all
+    @AppStorage("perch.notifications.kind") private var kindRaw = NotificationKind.all.rawValue
+    private var kind: NotificationKind { NotificationKind(rawValue: kindRaw) ?? .all }
     /// The first page marked everything seen: stop drawing "unread" dots.
     @State private var markedRead = false
 
@@ -17,7 +18,16 @@ struct NotificationsView: View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
                 kindPicker
-                PagedListStatus(list: list, emptyText: "No notifications yet.")
+                // The last page stays readable with no connection; say how old it is.
+                if !list.isEmpty, list.error != nil, !list.isRefreshing {
+                    Label(list.lastUpdated.map { "Offline · updated \(RelativeTime.ago($0))" } ?? "Couldn't update",
+                          systemImage: "wifi.slash")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.orange)
+                        .frame(maxWidth: .infinity)
+                        .padding(.bottom, 4)
+                }
+                PagedListStatus(list: list, emptyText: kind == .all ? "No notifications yet" : "No mentions yet")
 
                 ForEach(list.items) { n in
                     NotificationRow(notification: n, read: markedRead,
@@ -38,10 +48,20 @@ struct NotificationsView: View {
         .crownProbe("notifications")
         .task(id: taskKey) {
             configure()
-            await list.loadIfNeeded()
+            if list.isEmpty, let cached = await OfflineCache.loadAsync(CachedNotifications.self, name: cacheName) {
+                list.seed(cached.items, savedAt: cached.savedAt)
+            }
+            if !list.hasLoadedFirstPage { await list.refresh() }
         }
         .swipeBack()
     }
+
+    private struct CachedNotifications: Codable {
+        var items: [XNotification]
+        var savedAt: Date
+    }
+
+    private var cacheName: String { "notifications-" + kind.rawValue }
 
     private var taskKey: String {
         "\(app.isLoggedIn)-\(app.activeAccountId ?? "none")-\(kind.rawValue)"
@@ -52,7 +72,7 @@ struct NotificationsView: View {
             ForEach(NotificationKind.allCases, id: \.self) { k in
                 Button {
                     guard kind != k else { return }
-                    kind = k
+                    kindRaw = k.rawValue
                     markedRead = false
                 } label: {
                     Text(k.rawValue)
@@ -61,6 +81,9 @@ struct NotificationsView: View {
                         .padding(.horizontal, 12)
                         .padding(.vertical, 4)
                         .background(kind == k ? Color.white : Color.white.opacity(0.1), in: Capsule())
+                        // The capsule stays small; the finger gets more (HIG: 28 pt at least).
+                        .frame(minHeight: 36)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.swipeSafe)
                 .accessibilityAddTraits(kind == k ? .isSelected : [])
@@ -80,14 +103,23 @@ struct NotificationsView: View {
             let p = try await client.notifications(kind, cursor: cursor)
             return (p.notifications, p.bottomCursor, p.topCursor)
         }
+        let cacheName = self.cacheName
         list.onFirstPage = { items, top in
+            if !items.isEmpty {
+                OfflineCache.save(CachedNotifications(items: Array(items.prefix(40)), savedAt: Date()), name: cacheName)
+            }
+            // New rows may be unread: the previous page being read says nothing about them.
+            markedRead = false
             // Only the All timeline may mark anything seen: its cursor belongs to the
             // notifications timeline. A Mentions cursor sent to `last_seen_cursor`
             // marked the *other* timeline read and zeroed the badge on X.
             guard kind == .all, !items.isEmpty, let top else { return }
             Task {
                 await app.clearNotificationBadge(topCursor: top)
-                if app.badge.notifications == 0 { markedRead = true }
+                if app.badge.notifications == 0 {
+                    markedRead = true
+                    UnreadAlerts.clear()
+                }
             }
         }
     }

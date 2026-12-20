@@ -13,6 +13,7 @@ struct MenuView: View {
     /// Switches the root pager to the feed page for that timeline.
     var onPick: (HomeKind) -> Void = { _ in }
 
+    @AppStorage(PerchSettings.homeKind) private var homeKindRaw = HomeKind.forYou.rawValue
     @State private var showAccounts = false
     @State private var posting = false
     @State private var postStatus: String?
@@ -26,14 +27,6 @@ struct MenuView: View {
         List {
             Section {
                 accountRow
-            }
-
-            Section {
-                composeRow
-                NavigationLink(value: Route.search) {
-                    Label("Search", systemImage: "magnifyingglass")
-                }
-                .buttonStyle(.swipeSafeRow)
             }
 
             Section {
@@ -53,7 +46,23 @@ struct MenuView: View {
                 .buttonStyle(.swipeSafeRow)
                 // crown-lab: a stable handle for the pushed-list tests.
                 .accessibilityIdentifier("menu.notifications")
+            }
 
+            // The only way to change feed without scrolling back to the top of one.
+            Section {
+                feedRow(.forYou, "For You", "sparkles")
+                feedRow(.following, "Following", "person.2")
+            }
+
+            Section {
+                composeRow
+                NavigationLink(value: Route.search) {
+                    Label("Search", systemImage: "magnifyingglass")
+                }
+                .buttonStyle(.swipeSafeRow)
+            }
+
+            Section {
                 NavigationLink(value: Route.likes) {
                     Label("Likes", systemImage: "heart")
                 }
@@ -70,11 +79,12 @@ struct MenuView: View {
                     Label("Saved", systemImage: "arrow.down.circle")
                 }
                 .buttonStyle(.swipeSafeRow)
+                .accessibilityIdentifier("menu.saved")
             }
 
             if posts.pendingCount > 0 {
                 Section {
-                    Text("\(posts.pendingCount) action\(posts.pendingCount == 1 ? "" : "s") will send when you are online")
+                    Text(posts.pendingCount == 1 ? "1 tap is waiting for a connection" : "\(posts.pendingCount) taps are waiting for a connection")
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                 }
@@ -102,15 +112,33 @@ struct MenuView: View {
             })
         }
         .task {
-            if failedPost == nil, DraftStore.failed(replyTo: nil) != nil {
-                if DraftStore.isTooLong(nil) {
-                    tooLongMessage = "Draft is too long — not sent"
+            if failedPost == nil, let saved = DraftStore.failed(replyTo: nil) {
+                if let why = TweetText.tooLong(saved) {
+                    tooLongMessage = why
                 } else {
-                    failedPost = DraftStore.failed(replyTo: nil)
+                    failedPost = saved
                 }
             }
             await app.refreshBadge()
         }
+    }
+
+    private func feedRow(_ kind: HomeKind, _ title: String, _ symbol: String) -> some View {
+        let current = homeKindRaw == kind.rawValue
+        return Button { onPick(kind) } label: {
+            HStack {
+                Label(title, systemImage: symbol)
+                Spacer(minLength: 2)
+                if current {
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 12, weight: .bold))
+                        .foregroundStyle(.blue)
+                }
+            }
+        }
+        .buttonStyle(.swipeSafeRow)
+        .accessibilityAddTraits(current ? .isSelected : [])
+        .accessibilityIdentifier("menu.feed." + kind.rawValue)
     }
 
     /// "New post": the system text input opens directly; the post is sent as
@@ -202,7 +230,7 @@ struct MenuView: View {
                         Text(account.user?.name ?? "Account")
                             .font(.system(size: 15, weight: .semibold))
                             .lineLimit(1)
-                        Text("@" + (account.user?.screenName ?? String(account.id.prefix(8))))
+                        Text(account.user.map { "@" + $0.screenName } ?? "Profile not loaded yet")
                             .font(.system(size: 12))
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
@@ -278,7 +306,7 @@ struct AccountPicker: View {
                                 Text(account.user?.name ?? "Account")
                                     .font(.system(size: 15, weight: .semibold))
                                     .lineLimit(1)
-                                Text("@" + (account.user?.screenName ?? String(account.id.prefix(8))))
+                                Text(account.user.map { "@" + $0.screenName } ?? "Profile not loaded yet")
                                     .font(.system(size: 12))
                                     .foregroundStyle(.secondary)
                                     .lineLimit(1)
