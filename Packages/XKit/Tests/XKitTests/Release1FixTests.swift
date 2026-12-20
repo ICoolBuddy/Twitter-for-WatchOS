@@ -125,4 +125,14 @@ final class Release1FixTests: XCTestCase {
         monitor.record(bytes: 100_000, over: 5)
         XCTAssertEqual(try XCTUnwrap(monitor.sustainedBytesPerSecond()), 40_000, accuracy: 1_000)
     }
+
+    /// A burst of JSON right after a slow photo says nothing new about the link.
+    func testABurstDoesNotReplaceAMeasuredPhoto() throws {
+        let monitor = TransferMonitor()
+        monitor.record(bytes: 100_000, over: 5)
+        let id = monitor.begin()
+        monitor.add(50_000, to: id)
+        monitor.end(id)
+        XCTAssertEqual(try XCTUnwrap(monitor.sustainedBytesPerSecond()), 20_000, accuracy: 500)
+    }
 }

@@ -136,6 +136,9 @@ public final class TransferMonitor: @unchecked Sendable {
 
     /// Must be called with the lock held.
     private func measure(_ now: Date) {
+        // Pieces of an answer arrive in bursts, which says little about the link. Pictures
+        // are timed from start to end: while there are recent ones, they decide.
+        if let last = transfers.last, now.timeIntervalSince(last.end) <= Self.transferMemory { return }
         let (rate, bytes) = windowRate(now)
         if bytes >= Self.meaningfulBytes { measured = (rate, now) }
     }

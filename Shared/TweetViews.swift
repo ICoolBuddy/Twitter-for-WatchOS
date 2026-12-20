@@ -530,7 +530,10 @@ struct PostActionRow: View {
     }
 
     private func glyph(_ name: String, active: Bool, color: Color, count: Int?) -> some View {
-        HStack(spacing: 4) {
+        // Part of the gap on each side belongs to the button too (sideways only), more of
+        // it where there is no number: about 40 pt to hit, with the same gaps to look at.
+        let reach: CGFloat = showCounts && (count ?? 0) > 0 ? 8 : 12
+        return HStack(spacing: 4) {
             Image(systemName: name)
                 .font(.system(size: 17 * scale))
                 .fixedSize()
@@ -547,10 +550,9 @@ struct PostActionRow: View {
         }
         .foregroundStyle(active ? color : Color.secondary)
         .frame(height: 44)
-        // 8 pt of the gap on each side belong to the button too (sideways only).
-        .padding(.horizontal, 8)
+        .padding(.horizontal, reach)
         .contentShape(Rectangle())
-        .padding(.horizontal, -8)
+        .padding(.horizontal, -reach)
     }
 
     /// Sends the reply right away; the keyboard/dictation is the system one opened
@@ -613,13 +615,22 @@ struct PostSeparator: View {
 
 struct UserRow: View {
     let user: XUser
+    @AppStorage(PerchSettings.textScale) private var storedScale = 1.0
+
+    #if os(watchOS)
+    private var nameFont: Font { .system(size: 17 * storedScale, weight: .bold) }
+    private var metaFont: Font { .system(size: 15 * storedScale) }
+    #else
+    private var nameFont: Font { Metrics.nameFont }
+    private var metaFont: Font { Metrics.metaFont }
+    #endif
 
     var body: some View {
         HStack(spacing: 6) {
             Avatar(user: user, size: Metrics.avatar)
             VStack(alignment: .leading, spacing: 0) {
-                Text(user.name).font(Metrics.nameFont).lineLimit(1)
-                Text("@" + user.screenName).font(Metrics.metaFont).foregroundStyle(.secondary).lineLimit(1)
+                Text(user.name).font(nameFont).lineLimit(1)
+                Text("@" + user.screenName).font(metaFont).foregroundStyle(.secondary).lineLimit(1)
             }
         }
     }

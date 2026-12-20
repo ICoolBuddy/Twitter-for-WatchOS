@@ -8,6 +8,7 @@ import XKit
 /// from the on-disk cache. `RootPager` shows one of these per timeline (For You,
 /// Following) so swiping between them never reloads anything.
 struct HomeView: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let kind: HomeKind
     /// This page is the one the root pager shows (crown focus follows it).
     var isActive: Bool = true
@@ -97,7 +98,7 @@ struct HomeView: View {
                 }
                 // A refresh the reader asked for brings the new posts into view;
                 // animated, and a no-op when the pull already left the list at the top.
-                withAnimation(.easeOut(duration: 0.25)) {
+                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.25)) {
                     proxy.scrollTo(Self.topAnchor, anchor: .top)
                 }
             }

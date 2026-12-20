@@ -31,6 +31,20 @@ enum SwipeGuard {
         liftedAt = DispatchTime.now().uptimeNanoseconds
     }
 
+    // MARK: Sliders
+
+    nonisolated(unsafe) private static var sliding = false
+    nonisolated(unsafe) private static var slidAt: UInt64 = 0
+
+    /// A slider is under the finger: a sideways drag is its own, not "go back".
+    static func slide(_ on: Bool) {
+        if sliding, !on { slidAt = DispatchTime.now().uptimeNanoseconds }
+        sliding = on
+    }
+    static var isSliding: Bool {
+        sliding || DispatchTime.now().uptimeNanoseconds &- slidAt < liftTail
+    }
+
     /// The touch that is ending belongs to a swipe.
     static var isActive: Bool {
         swiping || DispatchTime.now().uptimeNanoseconds &- liftedAt < liftTail

@@ -243,7 +243,7 @@ struct PullToRefresh: ViewModifier {
         guard tracker.ready != ready else { return }
         tracker.ready = ready
         if ready { Haptics.click() }
-        withAnimation(.spring(response: 0.25, dampingFraction: 0.7)) { pull.ready = ready }
+        pull.ready = ready          // `PullIndicator` animates it
     }
 
     private func fire() {
@@ -303,6 +303,7 @@ final class PullState: ObservableObject {
 private struct PullIndicator: View {
     @ObservedObject var state: PullState
     let isRefreshing: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private static let box: CGFloat = 30      // constant: no layout churn per frame
     private static let clock: CGFloat = 26    // the time glyph in the chrome band
@@ -313,7 +314,7 @@ private struct PullIndicator: View {
             .frame(maxWidth: .infinity)
             .opacity(alpha)
             .offset(y: bottom - Self.box)     // a transform, never padding
-            .animation(.spring(response: 0.25, dampingFraction: 0.8), value: state.ready)
+            .animation(reduceMotion ? nil : .spring(response: 0.25, dampingFraction: 0.8), value: state.ready)
     }
 
     /// Glyph bottom edge in the overlay's space (0 = content top at rest).
@@ -364,7 +365,10 @@ struct RefreshStatus: View {
     @State private var lastFailed = false
     @State private var finishTask: Task<Void, Never>?
 
-    private static let appear = Animation.spring(response: 0.32, dampingFraction: 0.86)
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    private var appear: Animation {
+        reduceMotion ? .easeOut(duration: 0.2) : .spring(response: 0.32, dampingFraction: 0.86)
+    }
 
     var body: some View {
         // A ZStack (not a bare `if`) so the observer below stays alive while the
@@ -372,17 +376,17 @@ struct RefreshStatus: View {
         ZStack(alignment: .bottom) {
             if isRefreshing || finished {
                 pill
-                    .transition(.asymmetric(insertion: .move(edge: .bottom).combined(with: .opacity),
-                                            removal: .opacity))
+                    .transition(reduceMotion ? .opacity
+                        : .asymmetric(insertion: .move(edge: .bottom).combined(with: .opacity), removal: .opacity))
             }
         }
         .onChange(of: isRefreshing) { _, refreshing in
             finishTask?.cancel()
             if refreshing {
-                withAnimation(Self.appear) { finished = false }
+                withAnimation(appear) { finished = false }
             } else {
                 lastFailed = failed
-                withAnimation(Self.appear) { finished = true }
+                withAnimation(appear) { finished = true }
                 finishTask = Task {
                     try? await Task.sleep(nanoseconds: 1_400_000_000)
                     guard !Task.isCancelled else { return }

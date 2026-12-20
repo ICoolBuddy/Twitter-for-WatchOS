@@ -21,12 +21,13 @@ final class ToastCenter: ObservableObject {
 
 struct ToastView: View {
     let text: String?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         if let text {
             platter(Text(text).font(.subheadline.weight(.medium)).padding(.horizontal, 18).padding(.vertical, 12))
                 .padding(.top, 8)
-                .transition(.move(edge: .top).combined(with: .opacity))
+                .transition(reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
                 .id(text)
                 .allowsHitTesting(false)
         }

@@ -22,6 +22,7 @@ struct ProfileTarget: Identifiable, Hashable {
 /// the sheet closes.
 struct ProfileSheet: View {
     let target: ProfileTarget
+    @EnvironmentObject private var app: AppModel
     @Environment(\.dismiss) private var dismiss
     @ObservedObject private var presenter = MediaPresenter.shared
     @State private var path: [Route] = []
@@ -78,6 +79,8 @@ struct ProfileSheet: View {
             MediaHost()
         }
         .environment(\.loadingGlow, glow)
+        // Like the root's stack: a post opened as one account is not left open as another.
+        .onChange(of: app.activeAccountId) { _, _ in path = [] }
         .task {
             try? await Task.sleep(for: .milliseconds(450))
             withAnimation(.easeOut(duration: 0.25)) { settled = true }

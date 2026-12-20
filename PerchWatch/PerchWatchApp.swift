@@ -85,6 +85,7 @@ struct PerchWatchApp: App {
 }
 
 struct WatchRootView: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @EnvironmentObject private var app: AppModel
     @Environment(\.scenePhase) private var scenePhase
     @ObservedObject private var presenter = MediaPresenter.shared
@@ -202,7 +203,7 @@ struct WatchRootView: View {
         .overlay(alignment: .bottom) {
             if app.canBrowse, app.sessionExpired, presenter.target == nil {
                 SessionExpiredBanner()
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                    .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
             } else if nav.path.isEmpty, presenter.target == nil, ProvisioningInfo.isUrgent(),
                       let reminder = ProvisioningInfo.reminder() {
                 Label(reminder, systemImage: "exclamationmark.triangle.fill")
@@ -285,14 +286,22 @@ final class LaunchTarget: ObservableObject {
     /// A feed's complication was tapped, on this post (nil = just the feed).
     struct Feed: Equatable { var kind: HomeKind; var post: String? }
     @Published var openFeed: Feed?
+    /// Goes up with every request: whatever covers the screen asked for closes itself.
+    @Published private(set) var requests = 0
+
+    func showNotifications() {
+        requests += 1
+        openNotifications = true
+    }
 
     /// `perch://notifications`, `perch://feed/<forYou|following>[/<post id>]`.
     func handle(_ url: URL) {
         guard url.scheme == "perch" else { return }
-        if url.host == "notifications" { openNotifications = true }
+        if url.host == "notifications" { showNotifications() }
         if url.host == "feed" {
             let parts = url.pathComponents.filter { $0 != "/" }
             guard let kind = parts.first.flatMap(HomeKind.init(rawValue:)) else { return }
+            requests += 1
             openFeed = Feed(kind: kind, post: parts.count > 1 ? parts[1] : nil)
         }
     }
@@ -687,6 +696,7 @@ struct RouteView: View {
                 ErrorStateView(error: app.viewerError ?? .network("Your profile hasn't loaded yet.")) {
                     await app.reloadState()
                 }
+                .swipeBack()
             }
         case .notifications:
             NotificationsView()
@@ -705,7 +715,7 @@ struct RouteView: View {
         case .settingsPage(let page):
             SettingsPageView(page: page)
         case .debugLog:
-            DebugLogView()
+            DebugLogView().swipeBack()
         }
     }
 }

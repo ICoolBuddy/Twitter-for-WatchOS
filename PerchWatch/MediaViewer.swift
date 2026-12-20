@@ -17,6 +17,7 @@ import XKit
 /// closes with a swipe down or a hand double-tap. Inside the root
 /// `fullScreenCover` watchOS' own X is hidden too (`inCover`).
 struct MediaViewer: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let media: [XMedia]
     /// Now Playing text for videos (author, post text).
     var title: String? = nil
@@ -205,7 +206,7 @@ struct MediaViewer: View {
                     close()
                 } else if dy > 0 {
                     dragSettle = dy
-                    withAnimation(.easeOut(duration: 0.2)) { dragSettle = 0 }
+                    withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) { dragSettle = 0 }
                 }
             }
     }
@@ -272,6 +273,7 @@ private struct MediaPage: View {
 /// image so zooming out can never leave black around a corner), single tap
 /// toggles between 1× and 2.5× (centred).
 private struct MediaPhotoPage: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let media: XMedia
     /// The saved photo: opened from disk, whatever the connection.
     var saved: URL?
@@ -400,7 +402,7 @@ private struct MediaPhotoPage: View {
     }
 
     private func toggleZoom() {
-        withAnimation(.easeOut(duration: 0.2)) {
+        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) {
             zoom = zoom > 1.05 ? 1 : 2.5
             offset = .zero
         }

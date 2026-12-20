@@ -188,6 +188,11 @@ struct PostPresentation: ViewModifier {
                 media = nil
                 presenter.show(target)
             }
+            // A tap on the watch face or an alert: what it asked for is under these.
+            .onReceive(LaunchTarget.shared.$requests.dropFirst()) { _ in
+                profile = nil
+                presenter.close()
+            }
     }
 }
 

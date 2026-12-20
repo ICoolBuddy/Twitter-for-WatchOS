@@ -48,6 +48,6 @@ final class UnreadAlertsDelegate: NSObject, UNUserNotificationCenterDelegate {
 
     func userNotificationCenter(_ center: UNUserNotificationCenter,
                                 didReceive response: UNNotificationResponse) async {
-        await MainActor.run { LaunchTarget.shared.openNotifications = true }
+        await MainActor.run { LaunchTarget.shared.showNotifications() }
     }
 }

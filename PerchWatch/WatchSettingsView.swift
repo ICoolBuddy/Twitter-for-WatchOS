@@ -91,6 +91,7 @@ private struct DisplaySettings: View {
                     Image(systemName: "textformat.size.larger")
                 }
                 .accessibilityValue("\(Int((textScale * 100).rounded())) percent")
+                .ownsSidewaysDrags()
                 // It draws its own platter.
                 .listRowBackground(Color.clear)
                 .listRowInsets(EdgeInsets())

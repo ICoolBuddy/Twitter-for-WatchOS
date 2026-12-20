@@ -47,7 +47,7 @@ struct SwipeBack: ViewModifier {
                         // horizontal drag (a loose 0.8 rule), so dragging back left
                         // returns the screen instead of freezing half-shifted. A
                         // vertical scroll still never moves the screen.
-                        if dx > 0, dx > dy * 0.8 { state = min(dx, 140) } else { state = 0 }
+                        if dx > 0, dx > dy * 0.8, !SwipeGuard.isSliding { state = min(dx, 140) } else { state = 0 }
                     }
                     .onChanged { value in
                         // Guard the taps under the finger while a horizontal swipe is on.
@@ -95,7 +95,7 @@ struct SwipeBack: ViewModifier {
 
     /// The drag as a rightward offset, or nil when it is not a clear horizontal swipe.
     private func horizontal(_ value: DragGesture.Value) -> CGFloat? {
-        guard enabled else { return nil }
+        guard enabled, !SwipeGuard.isSliding else { return nil }
         let dx = value.translation.width
         guard dx > 25, dx > abs(value.translation.height) * 3 else { return nil }
         return min(dx, 140)
@@ -111,4 +111,25 @@ extension View {
     func swipeBack(enabled: Bool = true) -> some View {
         modifier(SwipeBack(enabled: enabled))
     }
+}
+
+/// For a slider on a page with `swipeBack()`: dragging it must not close the page.
+private struct OwnsSidewaysDrags: ViewModifier {
+    /// A gesture state, so a cancelled drag lets go too.
+    @GestureState private var dragging = false
+
+    func body(content: Content) -> some View {
+        content
+            // Recognised well before the page's own 25 pt.
+            .simultaneousGesture(DragGesture(minimumDistance: 5).updating($dragging) { _, state, _ in
+                state = true
+                SwipeGuard.slide(true)
+            })
+            .onChange(of: dragging) { _, on in if !on { SwipeGuard.slide(false) } }
+            .onDisappear { SwipeGuard.slide(false) }
+    }
+}
+
+extension View {
+    func ownsSidewaysDrags() -> some View { modifier(OwnsSidewaysDrags()) }
 }

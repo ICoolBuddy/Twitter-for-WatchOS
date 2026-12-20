@@ -102,6 +102,7 @@ struct MenuView: View {
         // back/hamburger button, and the menu is recognisable by its content.
         // crown-lab measurement hook (DEBUG only): `probe.menu`.
         .crownProbe("menu")
+        .onReceive(LaunchTarget.shared.$requests.dropFirst()) { _ in showAccounts = false }
         .sheet(isPresented: $showAccounts) {
             // Switching opens the new account on For You; leaving the picker without
             // switching (Close, the current account, swipe back) stays on the menu.
