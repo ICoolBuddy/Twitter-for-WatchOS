@@ -1,3 +1,4 @@
+import Combine
 import SwiftUI
 import UserNotifications
 import WatchKit
@@ -111,12 +112,17 @@ struct WatchRootView: View {
             launchTarget.openFeed = nil
             nav.path = []
             pager.go(feed.kind == .following ? 2 : 1)
-            guard let id = feed.post else { return }
-            // The post the face showed is in that feed's offline copy.
+            guard let id = feed.post else {
+                // The icon stands for the newest posts, not for the old place.
+                launchTarget.toTop.send(feed.kind)
+                return
+            }
+            // The post the face showed is in that feed's offline copy; else X has it.
             let scope = app.homeCacheScope(feed.kind)
             Task {
                 let tweet = await TimelineDiskCache.loadAsync(scope).displayTweets.first { $0.id == id }
-                if let tweet, nav.path.isEmpty { nav.path = [.post(IdentifiedRoute(tweet))] }
+                guard nav.path.isEmpty else { return }
+                nav.path = [tweet.map { Route.post(IdentifiedRoute($0)) } ?? Route.postId(id)]
             }
         }
     }
@@ -221,6 +227,15 @@ struct WatchRootView: View {
         .onOpenURL { url in
             launchTarget.handle(url)
         }
+        #if DEBUG
+        // UI tests cannot tap a watch face: `-PerchLink <url> -PerchLinkAfter <seconds>`.
+        .task {
+            let defaults = UserDefaults.standard
+            guard let link = defaults.string(forKey: "PerchLink").flatMap(URL.init(string:)) else { return }
+            try? await Task.sleep(for: .seconds(defaults.double(forKey: "PerchLinkAfter")))
+            launchTarget.handle(link)
+        }
+        #endif
         .onChange(of: launchTarget.openNotifications, initial: true) { _, _ in openRequestedScreen() }
         .onChange(of: launchTarget.openFeed, initial: true) { _, _ in openRequestedScreen() }
         // Logout: do not restore the old stack when the next session appears.
@@ -290,6 +305,8 @@ final class LaunchTarget: ObservableObject {
     /// A feed's complication was tapped, on this post (nil = just the feed).
     struct Feed: Equatable { var kind: HomeKind; var post: String? }
     @Published var openFeed: Feed?
+    /// This feed is asked to show its newest posts (a tap on its icon on the watch face).
+    let toTop = PassthroughSubject<HomeKind, Never>()
     /// Goes up with every request: whatever covers the screen asked for closes itself.
     @Published private(set) var requests = 0
 
@@ -575,11 +592,12 @@ struct RootPager: View {
             MenuView(onPick: { kind in goFeed(kind) })
                 .tag(0)
             HomeView(kind: .forYou, isActive: rootActive && control.page == 1,
-                     refreshOther: { await following.refreshNewer() },
+                     // Not under a reader who is further down in it (owner, 2026-12-20).
+                     refreshOther: { if followingPlace.atTop { await following.refreshNewer() } },
                      list: forYou, place: forYouPlace, visibility: forYouVisibility)
                 .tag(1)
             HomeView(kind: .following, isActive: rootActive && control.page == 2,
-                     refreshOther: { await forYou.refreshNewer() },
+                     refreshOther: { if forYouPlace.atTop { await forYou.refreshNewer() } },
                      list: following, place: followingPlace, visibility: followingVisibility)
                 .tag(2)
         }
@@ -706,6 +724,8 @@ struct RouteView: View {
         switch route {
         case .post(let route):
             PostDetailView(tweet: route.value)
+        case .postId(let id):
+            PostByIDView(id: id)
         case .user(let screenName):
             ProfileScreen(target: ProfileTarget(screenName: screenName))
         case .userId(let id):

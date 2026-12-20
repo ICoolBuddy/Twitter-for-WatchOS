@@ -945,6 +945,38 @@ final class CrownRoutingTests: XCTestCase {
         }
     }
 
+    /// S32: the For You icon on the watch face, tapped while the feed is scrolled down -> its top.
+    func test61_S32_faceIconGoesToTop() {
+        guard Self.selected("S32") else { return }
+        for i in 1...Self.iterations {
+            launch(extra: ["-PerchLink", "perch://feed/forYou", "-PerchLinkAfter", "40"])
+            rotate(times: 3)
+            let down = read("feed.forYou")?.y ?? 0
+            let deadline = Date().addingTimeInterval(60)
+            var y = down
+            while Date() < deadline, y > 0 { Thread.sleep(forTimeInterval: 1); y = read("feed.forYou")?.y ?? y }
+            let ok = down > 150 && y <= 0
+            report("S32", i, ok ? "MOVED" : "BLOCKED", note: (ok ? "" : "BUG ") + "icon tap: \(Int(down)) -> \(Int(y))")
+            XCTAssertTrue(ok)
+            app.terminate()
+        }
+    }
+
+    /// S33: a post tapped on the watch face that is not stored any more -> its page (or "unavailable").
+    func test62_S33_facePostNotStored() {
+        guard Self.selected("S33") else { return }
+        for i in 1...Self.iterations {
+            launch(extra: ["-PerchLink", "perch://feed/forYou/990099", "-PerchLinkAfter", "6"])
+            let page = probe("post").waitForExistence(timeout: 30)
+            let gone = !page && app.staticTexts["This post is unavailable."].exists
+            settle()
+            shot("100-post-by-id-\(i)")
+            report("S33", i, page || gone ? "MOVED" : "BLOCKED", note: page ? "post page opened" : gone ? "unavailable" : "BUG nothing opened")
+            XCTAssertTrue(page || gone)
+            app.terminate()
+        }
+    }
+
     /// SHOT7: every Settings page, the text size at work, and the complications.
     func test60_settingsShots() {
         guard Self.selected("SHOT7") else { return }

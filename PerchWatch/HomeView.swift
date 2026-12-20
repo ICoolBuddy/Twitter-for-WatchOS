@@ -115,6 +115,14 @@ struct HomeView: View {
                                   autoRefreshOnOpen: autoRefreshOnOpen)
             }
             .postPresentation(profile: $profileTarget, media: $mediaTarget)
+            .onReceive(LaunchTarget.shared.toTop) { asked in
+                guard asked == kind, !place.atTop else { return }
+                proxy.scrollTo(Self.topAnchor, anchor: .top)
+                // Raising the wrist did not refresh it: the reader was further down then.
+                guard autoRefreshOnOpen, !app.sessionExpired, list.hasLoadedFirstPage, !list.isFetching,
+                      abs(list.lastUpdated?.timeIntervalSinceNow ?? -.infinity) > 120 else { return }
+                Task { await list.refreshNewer() }
+            }
             .onChange(of: isActive, initial: true) { _, active in
                 visibility.isActive = active
                 // Arriving on this feed: warm what it is about to show.

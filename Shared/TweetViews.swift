@@ -36,6 +36,8 @@ enum SettingsPage: String, Hashable {
 
 enum Route: Hashable {
     case post(IdentifiedRoute<XTweet>)
+    /// A post only known by its id (tapped on the watch face, no longer stored).
+    case postId(String)
     case user(String)          // screen name
     case userId(String)
     /// A user's posts as a feed (notification digests such as "new posts from @x").

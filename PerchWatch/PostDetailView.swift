@@ -142,6 +142,54 @@ struct PostDetailView: View {
     }
 }
 
+/// A post tapped on the watch face that is not stored any more: fetched, then shown.
+struct PostByIDView: View {
+    let id: String
+    @EnvironmentObject private var app: AppModel
+    @State private var tweet: XTweet?
+    @State private var error: XError?
+    @State private var isGone = false
+
+    var body: some View {
+        if let tweet {
+            PostDetailView(tweet: tweet)
+        } else {
+            ScrollView {
+                Group {
+                    if isGone {
+                        Text("This post is unavailable.")
+                            .font(.system(size: 15))
+                            .foregroundStyle(.secondary)
+                    } else if let error {
+                        ErrorStateView(error: error) { await load() }
+                    } else {
+                        ProgressView()
+                    }
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 30)
+            }
+            .background(Color.black)
+            .reportsLoading(error == nil && !isGone)
+            .screenTitle("Post")
+            .swipeBack()
+            .task { await load() }
+        }
+    }
+
+    private func load() async {
+        error = nil
+        if let stored = await OfflineCache.thread(id: id)?.focal { tweet = stored; return }
+        do {
+            let found = try await app.client.tweetDetail(id: id, cursor: nil).focal
+            if let found, !found.isTombstone { tweet = found } else { isGone = true }
+        } catch {
+            guard !Task.isCancelled, !(error is CancellationError) else { return }
+            self.error = XError.from(error)
+        }
+    }
+}
+
 /// The thread head of a post page, set from the first reply page's fetch.
 @MainActor
 final class ThreadHead: ObservableObject {
