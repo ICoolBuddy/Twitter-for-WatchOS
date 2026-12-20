@@ -68,7 +68,7 @@ struct OnboardingView: View {
             } label: {
                 Label("Log in with X", systemImage: "person.crop.circle.badge.plus")
             }
-            .buttonStyle(.perchPrimary)
+            .buttonStyle(.perchPrimaryOnSky)
 
             otherWays
             privacyLink

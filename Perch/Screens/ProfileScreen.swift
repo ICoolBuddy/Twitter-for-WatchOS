@@ -88,6 +88,15 @@ struct ProfileScreen: View {
     private func profileHeader(_ u: XUser) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             banner(u)
+            // Room for the lower half of the avatar, which overlaps the banner, with Follow
+            // on the other side: posts start a whole button higher than below the bio.
+            HStack(spacing: 0) {
+                Spacer(minLength: 100)
+                if !isSelf { followButton(u) }
+            }
+            .frame(minHeight: 44)
+            .padding(.horizontal, Theme.margin)
+            .padding(.top, 2)
             VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 4) {
                     Text(u.name)
@@ -121,14 +130,8 @@ struct ProfileScreen: View {
                 }
                 countsRow(u)
                     .padding(.top, 4)
-                if !isSelf {
-                    followButton(u)
-                        .padding(.top, 6)
-                }
             }
             .padding(.horizontal, Theme.margin)
-            // Room for the lower half of the avatar, which overlaps the banner.
-            .padding(.top, 42)
             .padding(.bottom, 10)
         }
     }
@@ -140,6 +143,8 @@ struct ProfileScreen: View {
                 if let b = u.bannerURL {
                     RemoteImage(url: b, maxPixel: 1200, contentMode: .fill)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        // Rounding left a one-pixel black line down the right edge.
+                        .padding(.horizontal, -1)
                 }
             }
             .aspectRatio(3, contentMode: .fit)
@@ -183,7 +188,7 @@ struct ProfileScreen: View {
             } label: {
                 followLabel("Following")
             }
-            .buttonStyle(.perchSecondary)
+            .buttonStyle(PillButtonStyle(filled: false))
             .disabled(followBusy)
         } else {
             Button {
@@ -191,7 +196,7 @@ struct ProfileScreen: View {
             } label: {
                 followLabel("Follow")
             }
-            .buttonStyle(.perchPrimary)
+            .buttonStyle(PillButtonStyle())
             .disabled(followBusy)
         }
     }

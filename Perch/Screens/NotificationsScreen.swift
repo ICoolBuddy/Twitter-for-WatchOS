@@ -118,12 +118,35 @@ private struct NotificationRowView: View {
     let notification: XNotification
     /// The page was marked seen: hide the unread tint.
     var read = false
+    @EnvironmentObject private var app: AppModel
     @EnvironmentObject private var router: AppRouter
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     private var unread: Bool { notification.isUnread && !read }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        // The symbol has a column of its own, so a page of notifications can be scanned by
+        // kind. Very large text needs the whole width: there it joins the avatars.
+        HStack(alignment: .top, spacing: 12) {
+            if !typeSize.isAccessibilitySize { symbolView.frame(width: 26, height: 44) }
+            details
+        }
+        .padding(.horizontal, Theme.margin)
+        .padding(.top, 6)
+        .padding(.bottom, 12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(unread ? Theme.accent.opacity(0.08) : Color.clear)
+    }
+
+    private var symbolView: some View {
+        Image(systemName: symbol)
+            .font(.title3.weight(.semibold))
+            .foregroundStyle(color)
+            .accessibilityHidden(true)
+    }
+
+    private var details: some View {
+        VStack(alignment: .leading, spacing: 2) {
             topLine
             Button { open() } label: {
                 VStack(alignment: .leading, spacing: 6) {
@@ -142,25 +165,12 @@ private struct NotificationRowView: View {
             .accessibilityLabel(accessibilityText)
             .accessibilityHint(openHint)
         }
-        .padding(.horizontal, Theme.margin)
-        .padding(.vertical, 12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(unread ? Theme.accent.opacity(0.08) : Color.clear)
     }
 
     private var topLine: some View {
         HStack(alignment: .center, spacing: 8) {
-            if unread {
-                Image(systemName: "circle.fill")
-                    .imageScale(.small)
-                    .foregroundStyle(Theme.accent)
-                    .accessibilityLabel("Unread")
-            }
-            Image(systemName: symbol)
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(color)
-                .frame(width: 22)
-                .accessibilityHidden(true)
+            if typeSize.isAccessibilitySize { symbolView }
             avatars
             Spacer(minLength: 0)
             if let date = notification.date {
@@ -169,6 +179,11 @@ private struct NotificationRowView: View {
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
                     .fixedSize()
+            }
+            if unread {
+                Circle().fill(Theme.accent).frame(width: 8, height: 8)
+                    .accessibilityElement()
+                    .accessibilityLabel("Unread")
             }
         }
     }
@@ -201,10 +216,13 @@ private struct NotificationRowView: View {
 
     private func tweetSnippet(_ t: XTweet) -> some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text("\(t.author.name) @\(t.author.screenName)")
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
+            // "liked your post" already says whose post it is.
+            if t.author.id != app.viewer?.id, t.author.id != app.activeAccount?.user?.id {
+                Text("\(t.author.name) @\(t.author.screenName)")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
             if !t.text.isEmpty {
                 Text(t.text)
                     .font(.footnote)
@@ -259,18 +277,17 @@ private struct NotificationRowView: View {
 
 private struct NotificationSkeleton: View {
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 10) {
-                Skeleton(corner: 11).frame(width: 22, height: 22)
-                Skeleton(corner: 14).frame(width: 28, height: 28)
-                Skeleton(corner: 4).frame(width: 90, height: 12)
-                Spacer(minLength: 0)
+        HStack(alignment: .top, spacing: 12) {
+            Skeleton(corner: 12).frame(width: 24, height: 24).padding(.horizontal, 1).padding(.top, 10)
+            VStack(alignment: .leading, spacing: 8) {
+                Skeleton(corner: 14).frame(width: 28, height: 28).frame(height: 44)
+                Skeleton(corner: 4).frame(height: 14).padding(.trailing, 60)
+                Skeleton(corner: 10).frame(height: 44)
             }
-            Skeleton(corner: 4).frame(height: 14)
-            Skeleton(corner: 4).frame(height: 14).padding(.trailing, 60)
         }
         .padding(.horizontal, Theme.margin)
-        .padding(.vertical, 12)
+        .padding(.top, 6)
+        .padding(.bottom, 12)
         .accessibilityHidden(true)
     }
 }

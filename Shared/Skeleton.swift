@@ -50,6 +50,22 @@ struct Skeleton: View {
 struct PostSkeleton: View {
     var mediaHeight: CGFloat = 150
 
+    #if os(iOS)
+    /// The same columns as `PostCell`, so nothing jumps when the posts arrive.
+    var body: some View {
+        HStack(alignment: .top, spacing: 10) {
+            Skeleton(corner: 22).frame(width: 44, height: 44)
+            VStack(alignment: .leading, spacing: 8) {
+                Skeleton(corner: 4).frame(width: 150, height: 14).padding(.top, 2)
+                Skeleton(corner: 4).frame(height: 14)
+                Skeleton(corner: 4).frame(height: 14).padding(.trailing, 46)
+                Skeleton(corner: 14).frame(height: mediaHeight)
+            }
+        }
+        .padding(.vertical, 12)
+        .accessibilityHidden(true)
+    }
+    #else
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
@@ -67,4 +83,5 @@ struct PostSkeleton: View {
         .padding(.vertical, 10)
         .accessibilityHidden(true)
     }
+    #endif
 }

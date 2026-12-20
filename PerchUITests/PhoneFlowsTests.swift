@@ -110,6 +110,11 @@ final class PhoneFlowsTests: PhoneUITestCase {
         XCTAssertTrue(tapTab(app, "Home"), "Home tab not found while at the root")
         RunLoop.current.run(until: Date().addingTimeInterval(1.0))
         let first = textContaining(app, ["Tiny garden update"])
+        if !first.isHittable {
+            // The first tap only unfolded the minimized bar.
+            XCTAssertTrue(tapTab(app, "Home"), "Home tab not found after unfolding the bar")
+            RunLoop.current.run(until: Date().addingTimeInterval(1.0))
+        }
         XCTAssertTrue(first.waitForExistence(timeout: 6), "first post missing after re-tap")
         XCTAssertTrue(first.isHittable, "re-tapping Home did not scroll back to the top")
         shot("51-tab-retap-light", settle: 1.0)

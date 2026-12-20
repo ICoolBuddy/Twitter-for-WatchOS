@@ -9,6 +9,7 @@ struct ComposeSheet: View {
     @EnvironmentObject private var app: AppModel
     @EnvironmentObject private var toasts: ToastCenter
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var text = ""
     @State private var loadedKey: String?
     @State private var sending = false
@@ -33,8 +34,16 @@ struct ComposeSheet: View {
                     replyPreview(target)
                     Divider()
                 }
-                editor
-                Divider()
+                HStack(alignment: .top, spacing: 8) {
+                    if let me = app.activeAccount?.user ?? app.viewer, !typeSize.isAccessibilitySize {
+                        Avatar(user: me, size: 36)
+                            .padding(.leading, Theme.margin)
+                            .padding(.top, 4)
+                            .accessibilityHidden(true)
+                    }
+                    editor
+                }
+                .padding(.top, 8)
                 footer
             }
             .background(Color(.systemBackground))
@@ -45,6 +54,7 @@ struct ComposeSheet: View {
                     Button("Cancel") { dismiss() }
                         .disabled(sending)
                 }
+                ToolbarItem(placement: .confirmationAction) { sendButton }
             }
             .interactiveDismissDisabled(sending)
             .task(id: draftKey) {
@@ -104,41 +114,67 @@ struct ComposeSheet: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .padding(.horizontal, Theme.margin - 5)
+        .padding(.trailing, Theme.margin - 5)
+        .padding(.leading, typeSize.isAccessibilitySize ? Theme.margin - 5 : 0)
+    }
+
+    /// In the bar, above the keyboard's reach: the sheet's whole height belongs to the text.
+    private var sendButton: some View {
+        Button {
+            Task { await send() }
+        } label: {
+            if sending {
+                ProgressView().accessibilityLabel("Sending")
+            } else {
+                Text(sendTitle).fontWeight(.bold)
+            }
+        }
+        .buttonStyle(.borderedProminent)
+        .buttonBorderShape(.capsule)
+        .tint(Theme.action)
+        .disabled(!canSend)
     }
 
     private var footer: some View {
         VStack(alignment: .leading, spacing: 10) {
             if let failure { failureView(failure) }
-            HStack(alignment: .firstTextBaseline) {
-                Text("\(length) / \(PostLength.limit)")
+            HStack(spacing: 8) {
+                Text("Draft saved")
                     .font(.footnote)
-                    .monospacedDigit()
-                    .foregroundStyle(length > PostLength.limit ? Color.red : Color.secondary)
-                    .accessibilityLabel("Post length")
-                    .accessibilityValue("\(length) of \(PostLength.limit)")
+                    .foregroundStyle(.secondary)
+                    .opacity(text.isEmpty ? 0 : 1)
+                    .accessibilityHidden(text.isEmpty)
                 Spacer(minLength: 0)
-                if length > PostLength.limit {
-                    Text("\(length - PostLength.limit) over")
-                        .font(.footnote.weight(.semibold))
-                        .foregroundStyle(.red)
-                }
+                lengthMeter
             }
-            Button {
-                Task { await send() }
-            } label: {
-                HStack(spacing: 8) {
-                    if sending { ProgressView().tint(.white) }
-                    Text(sending ? "Sending…" : sendTitle)
-                }
-            }
-            .buttonStyle(.perchPrimary)
-            .disabled(!canSend)
-            .accessibilityLabel(sending ? "Sending" : sendTitle)
         }
         .padding(.horizontal, Theme.margin)
-        .padding(.top, 10)
-        .padding(.bottom, 12)
+        .padding(.vertical, 10)
+    }
+
+    /// X's ring: fills while typing, the number appears when it starts to matter.
+    private var lengthMeter: some View {
+        let left = PostLength.limit - length
+        let color: Color = left < 0 ? .red : left <= 20 ? Theme.amber : Theme.accent
+        return HStack(spacing: 8) {
+            if left <= 40 {
+                Text("\(left)")
+                    .font(.footnote.weight(left < 0 ? .semibold : .regular))
+                    .monospacedDigit()
+                    .foregroundStyle(left < 0 ? Color.red : Color.secondary)
+            }
+            ZStack {
+                Circle().stroke(Color(.tertiarySystemFill), lineWidth: 3)
+                Circle()
+                    .trim(from: 0, to: min(1, CGFloat(length) / CGFloat(PostLength.limit)))
+                    .stroke(color, style: StrokeStyle(lineWidth: 3, lineCap: .round))
+                    .rotationEffect(.degrees(-90))
+            }
+            .frame(width: 24, height: 24)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Post length")
+        .accessibilityValue(left < 0 ? "\(-left) characters over the limit" : "\(length) of \(PostLength.limit)")
     }
 
     private func failureView(_ failure: ComposeFailure) -> some View {

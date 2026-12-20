@@ -87,7 +87,11 @@ class PhoneUITestCase: XCTestCase {
     @MainActor
     func audit(_ app: XCUIApplication, _ label: String) {
         do {
-            try app.performAccessibilityAudit()
+            try app.performAccessibilityAudit(for: .all) { issue in
+                // Name the element, or a failure says only "Contrast failed".
+                print("AUDIT \(label) | \(issue.compactDescription) | \(issue.element?.label ?? "-") | \(issue.element?.identifier ?? "-")")
+                return false
+            }
         } catch {
             XCTFail("\(label): accessibility audit: \(error.localizedDescription)")
         }
@@ -150,7 +154,12 @@ class PhoneUITestCase: XCTestCase {
     @MainActor
     func tapTab(_ app: XCUIApplication, _ name: String, timeout: TimeInterval = 10) -> Bool {
         let tab = tabButton(app, name)
-        guard tab.waitForExistence(timeout: timeout) else { return false }
+        if !tab.waitForExistence(timeout: min(timeout, 3)) {
+            // iOS 26 folds the bar into one button on the Search tab and while reading:
+            // the first tap only unfolds it.
+            app.tabBars.buttons.firstMatch.tap()
+            guard tab.waitForExistence(timeout: timeout) else { return false }
+        }
         tab.tap()
         return true
     }
