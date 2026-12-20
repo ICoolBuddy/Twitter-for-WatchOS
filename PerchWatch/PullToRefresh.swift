@@ -403,7 +403,8 @@ struct PullRim: View {
         .opacity(min(1, pull.progress * 5) * (0.55 + 0.45 * pull.progress))
         // A spring keeps its speed when the target moves: a finger going up and down bends
         // the motion, where a fixed-length animation started again on every frame.
-        .animation(pull.fired ? nil : .interactiveSpring(response: pull.progress == 0 ? 0.3 : 0.16, dampingFraction: 1),
+        // Not when it is emptied after a refresh began: that happens out of sight.
+        .animation(pull.fired && pull.progress == 0 ? nil : .interactiveSpring(response: pull.progress == 0 ? 0.3 : 0.16, dampingFraction: 1),
                    value: pull.progress)
         .opacity(pull.fired ? 0 : 1)
         .animation(.easeOut(duration: 0.35), value: pull.fired)
@@ -422,6 +423,10 @@ struct PullRim: View {
                 .trim(from: max(0, pull.progress - 0.07), to: pull.progress)
                 .stroke(.white, style: StrokeStyle(lineWidth: 5, lineCap: .round))
                 .blur(radius: 1.5)
+                // The running light takes over from here (`EdgeGlow` starts at the bottom):
+                // gone before it moves on, or a white smear stays behind.
+                .opacity(pull.fired ? 0 : 1)
+                .animation(.easeOut(duration: 0.15), value: pull.fired)
         }
     }
 }

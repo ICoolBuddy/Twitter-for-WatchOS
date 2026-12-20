@@ -392,8 +392,17 @@ struct EdgeGlow: View {
 
     @AppStorage(PerchSettings.accent) private var accentRaw = AccentChoice.blue.rawValue
 
+    /// When this load began: the light sets off from the middle of the bottom, where the two
+    /// ends of a pull (`PullRim`) have just met.
+    @State private var started = Date()
+
     /// Once around, seconds.
     private static let period: Double = 1.5
+    /// It gathers speed for this long, so it grows out of the closed rim.
+    private static let runUp: Double = 0.4
+    /// Turns the bright head (351 degrees into the gradient, which begins at the right and
+    /// goes clockwise) to the middle of the bottom (90 degrees).
+    private static let bottom: Double = 99
     /// Covers the display at every angle.
     private static let diameter: CGFloat = {
         let size = WKInterfaceDevice.current().screenBounds.size
@@ -422,7 +431,9 @@ struct EdgeGlow: View {
         }
         // Fades in and out where it is. Scoped to the opacity: an unscoped animation also
         // animated layout, which made the ring shrink and grow on a cold start.
-        .animation(.easeOut(duration: 0.25)) { $0.opacity(loading ? 1 : 0) }
+        // In quickly: the head has to be seen at the bottom before it leaves.
+        .animation(.easeOut(duration: loading ? 0.12 : 0.25)) { $0.opacity(loading ? 1 : 0) }
+        .onChange(of: loading) { _, now in if now { started = Date() } }
         .ignoresSafeArea()
         .allowsHitTesting(false)
         .accessibilityHidden(true)
@@ -439,8 +450,9 @@ struct EdgeGlow: View {
     }
 
     private func angle(at date: Date) -> Double {
-        date.timeIntervalSinceReferenceDate
-            .truncatingRemainder(dividingBy: Self.period) / Self.period * 360
+        let t = max(0, date.timeIntervalSince(started))
+        let travelled = t < Self.runUp ? t * t / (2 * Self.runUp) : t - Self.runUp / 2
+        return Self.bottom + (travelled / Self.period).truncatingRemainder(dividingBy: 1) * 360
     }
 }
 
