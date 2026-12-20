@@ -286,8 +286,21 @@ struct MediaThumb: View {
     }
 }
 
+/// Stands in for a picture in lists when Settings > Photos is "Hidden".
+struct HiddenMediaLabel: View {
+    let media: XMedia
+
+    var body: some View {
+        Label(media.type == .photo ? "Photo" : media.type == .gif ? "GIF" : "Video",
+              systemImage: media.type == .photo ? "photo" : "play.rectangle")
+            .foregroundStyle(.secondary)
+    }
+}
+
 struct QuotedTweetView: View {
     let tweet: XTweet
+    /// Settings > Photos "Hidden", in lists: the picture is named, not shown.
+    var hidesMedia = false
 
     // The text size setting covers the quoted post too.
     #if os(watchOS)
@@ -295,10 +308,12 @@ struct QuotedTweetView: View {
     private var nameFont: Font { .system(size: 15 * storedScale, weight: .semibold) }
     private var metaFont: Font { .system(size: 14 * storedScale) }
     private var textFont: Font { .system(size: 15 * storedScale) }
+    @AppStorage(PerchSettings.boldText) private var boldText = false
     #else
     private var nameFont: Font { Metrics.metaFont.weight(.semibold) }
     private var metaFont: Font { Metrics.metaFont }
     private var textFont: Font { .footnote }
+    private let boldText = false
     #endif
 
     var body: some View {
@@ -310,8 +325,14 @@ struct QuotedTweetView: View {
             if tweet.isTombstone {
                 Text(tweet.tombstoneText ?? "").font(textFont).foregroundStyle(.secondary)
             } else {
-                Text(tweet.text).font(textFont).lineLimit(4)
-                if let m = tweet.media.first { MediaThumb(media: m, maxHeight: ImageLoader.quotedMediaHeight) }
+                Text(tweet.text).font(textFont).fontWeight(boldText ? .semibold : nil).lineLimit(4)
+                if let m = tweet.media.first {
+                    if hidesMedia {
+                        HiddenMediaLabel(media: m).font(metaFont)
+                    } else {
+                        MediaThumb(media: m, maxHeight: ImageLoader.quotedMediaHeight)
+                    }
+                }
             }
         }
         .padding(6)

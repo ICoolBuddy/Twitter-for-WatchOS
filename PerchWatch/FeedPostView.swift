@@ -232,13 +232,13 @@ struct FeedPostView: View {
     // Compact ancestors use smaller type; the feed itself uses the Parrot sizes.
     // All of it follows Settings > Text size, as the Saved list already did.
     private var nameFont: Font {
-        compact ? .system(size: 15, weight: .semibold) : .system(size: 17 * textScale, weight: .bold)
+        .system(size: (compact ? 15 : 17) * textScale, weight: compact ? .semibold : .bold)
     }
-    private var metaFont: Font { .system(size: compact ? 12 : 15 * textScale) }
+    private var metaFont: Font { .system(size: (compact ? 12 : 15) * textScale) }
     private var bodyFont: Font {
         .system(size: compact ? 15 * textScale : 19 * textScale, weight: boldText ? .semibold : .regular)
     }
-    private var bannerFont: CGFloat { compact ? 12 : 13 * textScale }
+    private var bannerFont: CGFloat { (compact ? 12 : 13) * textScale }
     private var lineFont: CGFloat { (compact ? 12 : 13) * textScale }
 
     var body: some View {
@@ -268,7 +268,7 @@ struct FeedPostView: View {
                 }
                 if let q = t.quotedTweet?.value {
                     NavigationLink(value: Route.post(IdentifiedRoute(q))) {
-                        QuotedTweetView(tweet: q)
+                        QuotedTweetView(tweet: q, hidesMedia: linkToPost && photosRaw == PhotoStyle.hidden.rawValue)
                     }
                     .buttonStyle(.swipeSafe)
                 }

@@ -35,7 +35,7 @@ enum LinkBudget {
     /// How many rows below the reader have their pictures decoded, and how many more have
     /// the files on disk. Rows, not a whole page: pictures nobody scrolls to cost battery.
     static var lookahead: (near: Int, far: Int) {
-        if !PerchSettings.isOn(PerchSettings.preload) { return (2, 0) }
+        if !PerchSettings.isOn(PerchSettings.preload) { return (0, 0) }
         if ProcessInfo.processInfo.isLowPowerModeEnabled { return (4, 0) }
         guard let rate = bytesPerSecond, rate >= slowBytesPerSecond else { return (6, 6) }
         return (8, 14)

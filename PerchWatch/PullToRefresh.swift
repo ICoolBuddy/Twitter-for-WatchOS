@@ -80,7 +80,7 @@ struct PullToRefresh: ViewModifier {
                 // interacting, decelerating, animating, idle), so what counts is where
                 // the movement began, not what made it.
                 if phase == .interacting, !tracker.interacting {
-                    tracker.fromTop = tracker.last >= -4
+                    tracker.fromTop = !tracker.below && tracker.last >= -20
                         && Date().timeIntervalSince(tracker.arrived) > Self.arrivalPause
                 }
                 tracker.interacting = phase == .interacting
@@ -110,8 +110,9 @@ struct PullToRefresh: ViewModifier {
                 idleTask?.cancel()
                 // Keep `last`: zeroing it made the spring-back frames read as a new
                 // pull (delta from 0), which could fire a phantom second refresh.
-                // Keep the crown travel too: a refresh from elsewhere (on open,
-                // account switch, a retry) must not zero a pull still being turned.
+                // The travel is spent: what was turned before or during a refresh must
+                // not add to the next pull.
+                tracker.crown = 0
                 tracker.ready = false
                 pull.reset()
                 // A refresh that starts consumes every leftover frame of the pull;
@@ -122,7 +123,10 @@ struct PullToRefresh: ViewModifier {
 
     private func update(_ overscroll: CGFloat) {
         let t = tracker
-        if t.last < -4, overscroll >= -4 { t.arrived = Date() }
+        // The band dips a little below the top as it unwinds: only a real scroll into the
+        // feed counts as leaving, or the next quick turn would be taken for an arrival.
+        if overscroll < -80 { t.below = true; t.fromTop = false }
+        if t.below, overscroll >= -4 { t.below = false; t.arrived = Date() }
         #if DEBUG
         PerchTrace.updates += 1
         PerchTrace.maxCrown = max(PerchTrace.maxCrown, t.crown)
@@ -238,7 +242,7 @@ struct PullToRefresh: ViewModifier {
     private func setReady(_ ready: Bool) {
         guard tracker.ready != ready else { return }
         tracker.ready = ready
-        if ready { WKInterfaceDevice.current().play(.click) }
+        if ready { Haptics.click() }
         withAnimation(.spring(response: 0.25, dampingFraction: 0.7)) { pull.ready = ready }
     }
 
@@ -451,6 +455,8 @@ private final class OverscrollTracker {
     var decelerating = false
     /// This interaction began with the list resting at the top.
     var fromTop = false
+    /// The list is down in the feed, not just dipping below the top.
+    var below = false
     /// When the list last came up to the top.
     var arrived = Date.distantPast
 }

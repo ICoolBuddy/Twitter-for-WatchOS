@@ -376,8 +376,10 @@ struct ProfileContent: View {
         }
         list.skip = { $0.isFiller }
         // Off the main thread; a seed that lands after the first network page is a no-op.
+        let configuration = list.configuration
         Task { [list] in
-            list.seed(await TimelineDiskCache.loadAsync(.profile(account: account, userId: userId)))
+            list.seed(await TimelineDiskCache.loadAsync(.profile(account: account, userId: userId)),
+                      configuration: configuration)
         }
     }
 

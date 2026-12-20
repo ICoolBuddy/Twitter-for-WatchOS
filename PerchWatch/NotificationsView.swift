@@ -48,10 +48,11 @@ struct NotificationsView: View {
         .crownProbe("notifications")
         .task(id: taskKey) {
             configure()
+            let configuration = list.configuration
             if list.isEmpty, let cached = await OfflineCache.loadAsync(CachedNotifications.self, name: cacheName) {
-                list.seed(cached.items, savedAt: cached.savedAt)
+                list.seed(cached.items, savedAt: cached.savedAt, configuration: configuration)
             }
-            if !list.hasLoadedFirstPage { await list.refresh() }
+            if !Task.isCancelled, !list.hasLoadedFirstPage { await list.refresh() }
         }
         .swipeBack()
     }
@@ -130,6 +131,7 @@ struct NotificationRow: View {
     var onOpenProfile: ((XUser) -> Void)? = nil
     var onMedia: ((MediaTarget) -> Void)? = nil
     @AppStorage(PerchSettings.textScale) private var storedScale = 1.0
+    @AppStorage(PerchSettings.photos) private var photosRaw = PhotoStyle.large.rawValue
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -180,8 +182,15 @@ struct NotificationRow: View {
                         onMedia(MediaTarget(media: t.media, startIndex: 0,
                                             title: t.author.name, caption: t.text))
                     } label: {
-                        MediaThumb(media: t.media[0], extraCount: t.media.count - 1, maxHeight: ImageLoader.notificationMediaHeight)
-                            .frame(maxWidth: .infinity)
+                        if photosRaw == PhotoStyle.hidden.rawValue {
+                            HiddenMediaLabel(media: t.media[0])
+                                .font(.system(size: 13 * storedScale))
+                                .frame(maxWidth: .infinity, minHeight: 38, alignment: .leading)
+                                .contentShape(Rectangle())
+                        } else {
+                            MediaThumb(media: t.media[0], extraCount: t.media.count - 1, maxHeight: ImageLoader.notificationMediaHeight)
+                                .frame(maxWidth: .infinity)
+                        }
                     }
                     .buttonStyle(.swipeSafe)
                     .frame(maxWidth: .infinity)

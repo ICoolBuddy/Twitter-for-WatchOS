@@ -54,7 +54,13 @@ struct HomeFeedSetup {
         list.skip = { $0.isFiller }
     }
 
-    func seed(_ cached: [TimelineItem], savedAt: Date? = nil) { list.seed(cached, savedAt: savedAt) }
+    /// The cached posts, read off the main thread. Scope and configuration are taken
+    /// before the read: the account can change while it runs.
+    func seedFromDisk(_ scope: TimelineCacheScope) async {
+        let configuration = list.configuration
+        let cached = await TimelineDiskCache.loadAsync(scope)
+        list.seed(cached, savedAt: TimelineDiskCache.savedAt(scope), configuration: configuration)
+    }
 
     /// Show the cached feed immediately; only go to the network when "Refresh when
     /// opening the app" is on, there is no cache, or the account changed. Runs until
@@ -62,7 +68,7 @@ struct HomeFeedSetup {
     /// load cancelled by swiping away or opening a post is retried on the next
     /// appearance, and an account switched back and forth can never skip its fetch.
     func start(client: XClient, posts: PostStateStore, autoRefreshOnOpen: Bool) async {
-        guard !list.hasLoadedFirstPage, !list.isFetching else { return }
+        guard place.configuredFor == key, !list.hasLoadedFirstPage, !list.isFetching else { return }
         if !list.isEmpty { FeedActivity.shared.markContentReady() }   // cached posts
         if list.isEmpty || autoRefreshOnOpen || place.accountChanged {
             // Merge, so posts already on screen are never reordered or dropped: only

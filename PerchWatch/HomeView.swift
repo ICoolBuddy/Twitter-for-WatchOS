@@ -107,10 +107,9 @@ struct HomeView: View {
             .task(id: taskKey) {
                 let setup = HomeFeedSetup(kind: kind, list: list, place: place,
                                           visibility: visibility, key: taskKey)
-                setup.configure(client: app.client, scope: app.homeCacheScope(kind))
-                // The disk cache is read off the main thread, before the first fetch.
-                setup.seed(await TimelineDiskCache.loadAsync(app.homeCacheScope(kind)),
-                   savedAt: TimelineDiskCache.savedAt(app.homeCacheScope(kind)))
+                let scope = app.homeCacheScope(kind)
+                setup.configure(client: app.client, scope: scope)
+                await setup.seedFromDisk(scope)
                 await setup.start(client: app.client, posts: app.posts,
                                   autoRefreshOnOpen: autoRefreshOnOpen)
             }

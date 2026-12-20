@@ -50,7 +50,9 @@ final class ImageLoader: @unchecked Sendable {
         /// download that started as a preload.
         var transfer: URLSessionTask?
         var urgent: Bool
-        init(urgent: Bool) { self.urgent = urgent }
+        /// The decoded picture goes to the memory cache (false: only the file is wanted).
+        var keep: Bool
+        init(urgent: Bool, keep: Bool) { self.urgent = urgent; self.keep = keep }
     }
 
     /// Pictures at most this big (profile pictures, tiny previews) always finish: they are
@@ -107,7 +109,9 @@ final class ImageLoader: @unchecked Sendable {
     /// Returns the decoded image: memory cache, then disk cache, then the network
     /// (downloaded bytes are written to the disk cache before decoding).
     /// - Parameter urgent: the picture is on screen (preloads pass false and give way).
-    func load(_ url: URL, maxPixel: Int, urgent: Bool = true) async throws -> CGImage {
+    /// - Parameter keep: hold the decoded picture in memory. False for pictures far down the
+    ///   list: 24 MB is a few screens of photos, and they would push out the visible ones.
+    func load(_ url: URL, maxPixel: Int, urgent: Bool = true, keep: Bool = true) async throws -> CGImage {
         let k = key(url, maxPixel)
         if let c = cache.object(forKey: k) { return c.image }
         // Saved (offline) media: decode straight from the local file.
@@ -125,13 +129,14 @@ final class ImageLoader: @unchecked Sendable {
         let flight: Flight = inflightLock.withLock {
             if let running = inflight[name] {
                 running.waiters += 1
+                if keep { running.keep = true }
                 if urgent, !running.urgent {
                     running.urgent = true
                     running.transfer?.priority = URLSessionTask.highPriority
                 }
                 return running
             }
-            let created = Flight(urgent: urgent)
+            let created = Flight(urgent: urgent, keep: keep)
             created.task = Task(priority: urgent ? .userInitiated : .utility) {
                 defer { self.landed(created, name) }
                 return try await self.fetchAndDecode(url, maxPixel: maxPixel, key: k, flight: created)
@@ -198,7 +203,9 @@ final class ImageLoader: @unchecked Sendable {
             markPermanentFailure(url)
             throw URLError(.cannotDecodeContentData)
         }
-        cache.setObject(CGImageBox(img), forKey: k, cost: img.bytesPerRow * img.height)
+        if inflightLock.withLock({ flight.keep }) {
+            cache.setObject(CGImageBox(img), forKey: k, cost: img.bytesPerRow * img.height)
+        }
         // Only bytes that really decode go to the disk cache; anything else would
         // fail forever. Not waited for: the picture is ready now.
         ioQueue.async { self.writeDisk(downloaded, for: url) }
@@ -249,7 +256,7 @@ final class ImageLoader: @unchecked Sendable {
             switch PerchSettings.photoStyle {
             case .large: addMedia(t.media, cappedAt: nil)
             case .small: addMedia(t.media, cappedAt: PhotoStyle.smallHeight)
-            case .hidden: break
+            case .hidden: continue
             }
             // A quoted post shows one capped thumbnail and no profile picture.
             if let quoted = t.quotedTweet?.value { addMedia(quoted.media, cappedAt: quotedMediaHeight) }
@@ -286,7 +293,7 @@ final class ImageLoader: @unchecked Sendable {
     static func pictures(of notifications: [XNotification]) -> [Picture] {
         notifications.flatMap { n -> [Picture] in
             var out: [Picture] = n.users.prefix(3).compactMap { u in u.avatarURL.map { ($0, Int(24 * 2.5)) } }
-            if let first = n.tweet?.media.first {
+            if PerchSettings.photoStyle != .hidden, let first = n.tweet?.media.first {
                 out.append(feedImage(for: first, cappedAt: notificationMediaHeight))
             }
             return out
@@ -461,31 +468,36 @@ private actor Lookahead {
     private static let limit = 3
 
     func want(_ near: [ImageLoader.Picture], then far: [ImageLoader.Picture]) {
-        self.near = near
-        self.far = far
+        // Two posts by one author are one picture: a duplicate would take a second slot.
+        var seen = Set<String>()
+        func unique(_ list: [ImageLoader.Picture]) -> [ImageLoader.Picture] {
+            list.filter { seen.insert("\($0.maxPixel)|\($0.url.absoluteString)").inserted }
+        }
+        self.near = unique(near)
+        self.far = unique(far)
         pump()
     }
 
-    private func next() -> ImageLoader.Picture? {
+    private func next() -> (picture: ImageLoader.Picture, keep: Bool)? {
         let loader = ImageLoader.shared
         while !near.isEmpty {
             let p = near.removeFirst()
-            if !loader.isDecoded(p), !loader.isHopeless(p) { return p }
+            if !loader.isDecoded(p), !loader.isHopeless(p) { return (p, true) }
         }
         while !far.isEmpty {
             let p = far.removeFirst()
             // On disk is enough this far away: decoding it now would push the pictures on
             // screen out of the memory cache.
-            if !loader.isDecoded(p), !loader.isOnDisk(p), !loader.isHopeless(p) { return p }
+            if !loader.isDecoded(p), !loader.isOnDisk(p), !loader.isHopeless(p) { return (p, false) }
         }
         return nil
     }
 
     private func pump() {
-        while running < Self.limit, let p = next() {
+        while running < Self.limit, let (p, keep) = next() {
             running += 1
             Task(priority: .utility) {
-                _ = try? await ImageLoader.shared.load(p.url, maxPixel: p.maxPixel, urgent: false)
+                _ = try? await ImageLoader.shared.load(p.url, maxPixel: p.maxPixel, urgent: false, keep: keep)
                 self.finished()
             }
         }

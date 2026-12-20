@@ -104,7 +104,8 @@ enum AccentChoice: String, CaseIterable, Identifiable {
     /// Words on a button filled with this colour.
     var textColor: Color {
         switch self {
-        case .yellow, .mint, .white: return .black
+        // White on orange or green is about 2:1, hard to read at this size.
+        case .orange, .yellow, .green, .mint, .white: return .black
         default: return .white
         }
     }

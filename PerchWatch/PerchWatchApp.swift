@@ -471,6 +471,7 @@ private struct FeedNamePill: View {
     /// The feed being announced; nil = hidden.
     @State private var shown: Int?
     @State private var hideTask: Task<Void, Never>?
+    @ObservedObject private var activity = FeedActivity.shared
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -490,19 +491,24 @@ private struct FeedNamePill: View {
                     .accessibilityHidden(true)
             }
         }
-        .onChange(of: page) { _, page in
-            hideTask?.cancel()
-            guard page != 0, PerchSettings.isOn(PerchSettings.feedPopup) else {
-                withAnimation(.easeOut(duration: 0.15)) { shown = nil }
-                return
-            }
-            withAnimation(.spring(response: 0.32, dampingFraction: 0.86)) { shown = page }
-            AccessibilityNotification.Announcement(page == 2 ? "Following" : "For You").post()
-            hideTask = Task {
-                try? await Task.sleep(for: .milliseconds(1200))
-                guard !Task.isCancelled else { return }
-                withAnimation(.easeOut(duration: 0.25)) { shown = nil }
-            }
+        .onChange(of: page) { _, page in announce(page) }
+        // Opening the app is an arrival too, once the intro has made way for the feed.
+        .onChange(of: activity.firstContentReady, initial: true) { _, _ in announce(page) }
+    }
+
+    private func announce(_ page: Int) {
+        guard activity.firstContentReady else { return }
+        hideTask?.cancel()
+        guard page != 0, PerchSettings.isOn(PerchSettings.feedPopup) else {
+            withAnimation(.easeOut(duration: 0.15)) { shown = nil }
+            return
+        }
+        withAnimation(.spring(response: 0.32, dampingFraction: 0.86)) { shown = page }
+        AccessibilityNotification.Announcement(page == 2 ? "Following" : "For You").post()
+        hideTask = Task {
+            try? await Task.sleep(for: .milliseconds(1200))
+            guard !Task.isCancelled else { return }
+            withAnimation(.easeOut(duration: 0.25)) { shown = nil }
         }
     }
 }
@@ -630,9 +636,9 @@ struct RootPager: View {
         let key = HomeFeedSetup.key(kind, loggedIn: app.isLoggedIn, accountId: app.activeAccountId)
         let setup = HomeFeedSetup(kind: kind, list: list, place: place,
                                   visibility: visibility, key: key)
-        setup.configure(client: app.client, scope: app.homeCacheScope(kind))
-        setup.seed(await TimelineDiskCache.loadAsync(app.homeCacheScope(kind)),
-                   savedAt: TimelineDiskCache.savedAt(app.homeCacheScope(kind)))
+        let scope = app.homeCacheScope(kind)
+        setup.configure(client: app.client, scope: scope)
+        await setup.seedFromDisk(scope)
         await setup.start(client: app.client, posts: app.posts,
                           autoRefreshOnOpen: autoRefreshOnOpen)
     }

@@ -95,6 +95,8 @@ private struct SavedRow: View {
     var size: String? = nil
 
     @AppStorage(PerchSettings.textScale) private var storedScale = 1.0
+    @AppStorage(PerchSettings.boldText) private var boldText = false
+    @AppStorage(PerchSettings.photos) private var photosRaw = PhotoStyle.large.rawValue
 
     private var tweet: XTweet { post.tweet.displayed }
 
@@ -110,7 +112,7 @@ private struct SavedRow: View {
             TweetHeader(tweet: tweet, localAvatar: SavedStore.shared.localAvatar(tweetID: tweet.id))
 
             Text(tweet.text)
-                .font(.system(size: 19 * textScale))
+                .font(.system(size: 19 * textScale, weight: boldText ? .semibold : .regular))
                 .lineLimit(8)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -119,9 +121,14 @@ private struct SavedRow: View {
             // (saved with it), so the tile is there offline too. A video keeps the
             // feed's play glyph.
             if let media = tweet.media.first {
-                MediaThumb(media: media,
-                           extraCount: tweet.media.count - 1,
-                           localURL: SavedStore.shared.localPhoto(tweetID: tweet.id, index: 0))
+                if photosRaw == PhotoStyle.hidden.rawValue {
+                    HiddenMediaLabel(media: media).font(.system(size: 13 * textScale))
+                } else {
+                    MediaThumb(media: media,
+                               extraCount: tweet.media.count - 1,
+                               maxHeight: photosRaw == PhotoStyle.small.rawValue ? PhotoStyle.smallHeight : nil,
+                               localURL: SavedStore.shared.localPhoto(tweetID: tweet.id, index: 0))
+                }
             }
 
             if let size {
@@ -149,6 +156,7 @@ struct SavedDetailView: View {
     @ObservedObject private var store = SavedStore.shared
     @Environment(\.popScreen) private var popScreen
     @AppStorage(PerchSettings.textScale) private var storedScale = 1.0
+    @AppStorage(PerchSettings.boldText) private var boldText = false
     /// Opened on the saved files, in the viewer the timeline uses.
     @State private var viewer: MediaTarget?
 
@@ -184,7 +192,7 @@ struct SavedDetailView: View {
 
             if !tweet.text.isEmpty {
                 Text(tweet.text)
-                    .font(.system(size: 19 * textScale))
+                    .font(.system(size: 19 * textScale, weight: boldText ? .semibold : .regular))
                     .fixedSize(horizontal: false, vertical: true)
             }
 

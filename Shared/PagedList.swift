@@ -54,6 +54,8 @@ final class PagedList<Item: Identifiable & Hashable>: ObservableObject {
     /// Bumped by every refresh and reset so late results from an older account
     /// or timeline kind are thrown away instead of overwriting the new list.
     private var generation = 0
+    /// Counts `reset()`s: which account and timeline the list is set up for.
+    private(set) var configuration = 0
     /// Which operation the current `error` came from, so Retry repeats *that*.
     private enum Failed { case refresh, more }
     private var lastFailure: Failed?
@@ -85,7 +87,8 @@ final class PagedList<Item: Identifiable & Hashable>: ObservableObject {
 
     var phase: Phase {
         if let error, items.isEmpty { return .failed(error) }
-        if items.isEmpty { return hasLoadedFirstPage ? .empty : (isLoading ? .loading : .idle) }
+        // Loading wins over "empty": Retry after a failed first load said "No posts yet".
+        if items.isEmpty { return isLoading ? .loading : (hasLoadedFirstPage ? .empty : .idle) }
         return (isLoading && !isRefreshing) ? .paging : .content
     }
 
@@ -98,7 +101,10 @@ final class PagedList<Item: Identifiable & Hashable>: ObservableObject {
     /// pages that follow warm the rest.
     /// - Parameter savedAt: when the cached rows were fetched, so "offline" can say how
     ///   old they are.
-    func seed(_ cached: [Item], savedAt: Date? = nil) {
+    /// - Parameter configuration: what `configuration` was when the read began. A read that
+    ///   ends after an account switch belongs to the old account and is dropped.
+    func seed(_ cached: [Item], savedAt: Date? = nil, configuration expected: Int? = nil) {
+        if let expected, expected != configuration { return }
         guard items.isEmpty else { return }
         if !cached.isEmpty, lastUpdated == nil { lastUpdated = savedAt }
         let usable = cached.filter { skip?($0) != true }
@@ -113,6 +119,7 @@ final class PagedList<Item: Identifiable & Hashable>: ObservableObject {
     /// timeline kind changes.
     func reset() {
         generation += 1
+        configuration += 1
         loadTask?.cancel()
         loadTask = nil
         items = []
@@ -256,6 +263,8 @@ final class PagedList<Item: Identifiable & Hashable>: ObservableObject {
     /// Tells `onPosition` which rows matter now.
     func announcePosition() {
         guard let onPosition, !items.isEmpty else { return }
+        // Settings > "Load photos ahead" off: a row loads its own pictures, nothing else.
+        guard PerchSettings.isOn(PerchSettings.preload) else { return }
         let at = readerAt.flatMap { position[$0] } ?? 0
         let ahead = LinkBudget.lookahead
         let nearEnd = min(items.count, at + 1 + ahead.near)
@@ -280,6 +289,9 @@ final class PagedList<Item: Identifiable & Hashable>: ObservableObject {
         if cursor == nil {
             // Rows seeded from the disk have no cursor of their own (e.g. "Refresh when
             // opening" is off): the first page is how paging starts, instead of a dead end.
+            // Not after a refresh that just failed: offline, every row scrolled past asked
+            // again. Retry, a pull or the next wrist raise does it.
+            guard error == nil else { return }
             isLoading = true                       // claimed before the task runs
             Task { await refresh(merge: !items.isEmpty) }
             return
