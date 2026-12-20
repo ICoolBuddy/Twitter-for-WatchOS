@@ -57,7 +57,10 @@ enum ImageBench {
         else if name.contains("name=medium") { (w, h, size) = (675, 1200, 120_000) }
         else { (w, h, size) = (680, 510, 50_000) }
         try await transfer(bytes: size)
-        return draw(name, w, h)
+        // Padded after the JPEG's end marker, so the app's speed estimate sees real sizes.
+        var data = draw(name, w, h)
+        if data.count < size { data.append(Data(count: size - data.count)) }
+        return data
     }
 
     private static func draw(_ name: String, _ w: Int, _ h: Int) -> Data {
