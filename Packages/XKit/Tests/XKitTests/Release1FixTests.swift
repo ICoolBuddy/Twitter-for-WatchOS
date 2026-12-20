@@ -116,4 +116,13 @@ final class Release1FixTests: XCTestCase {
         XCTAssertNotNil(monitor.sustainedBytesPerSecond())
         XCTAssertNil(monitor.sustainedBytesPerSecond(maxAge: -1))
     }
+
+    /// Two overlapping 5 s photos of 100 KB: 40 KB/s, not the 130+ KB/s of a 1.5 s window.
+    func testSlowTransfersAreNotMeasuredAsFast() throws {
+        let monitor = TransferMonitor()
+        monitor.record(bytes: 100_000, over: 5)
+        XCTAssertEqual(try XCTUnwrap(monitor.sustainedBytesPerSecond()), 20_000, accuracy: 500)
+        monitor.record(bytes: 100_000, over: 5)
+        XCTAssertEqual(try XCTUnwrap(monitor.sustainedBytesPerSecond()), 40_000, accuracy: 1_000)
+    }
 }

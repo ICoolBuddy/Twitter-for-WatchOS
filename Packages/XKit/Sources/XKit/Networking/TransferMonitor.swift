@@ -72,8 +72,25 @@ public final class TransferMonitor: @unchecked Sendable {
         events.append(Event(date: now.addingTimeInterval(-span), bytes: 0))
         events.append(Event(date: now, bytes: Int64(bytes)))
         prune(now)
-        measure(now)
+        // The window is made for the live readout: a photo that took 6 s would count as
+        // 1.5 s and make a weak link look four times faster. For decisions, divide by the
+        // time the link was really busy (parallel downloads overlap, so merge them).
+        transfers.append(Transfer(start: now.addingTimeInterval(-seconds), end: now, bytes: Int64(bytes)))
+        transfers.removeAll { now.timeIntervalSince($0.end) > Self.transferMemory }
+        let total = transfers.reduce(Int64(0)) { $0 + $1.bytes }
+        guard total >= Self.meaningfulBytes else { return }
+        var busy: TimeInterval = 0
+        var coveredUntil = Date.distantPast
+        for t in transfers.sorted(by: { $0.start < $1.start }) where t.end > coveredUntil {
+            busy += t.end.timeIntervalSince(max(t.start, coveredUntil))
+            coveredUntil = t.end
+        }
+        measured = (Double(total) / max(busy, 0.05), now)
     }
+
+    private struct Transfer { let start: Date; let end: Date; let bytes: Int64 }
+    private static let transferMemory: TimeInterval = 10
+    private var transfers: [Transfer] = []
 
     /// The link speed of the last real transfer, for decisions ("can this link carry the
     /// full-size photo?"). `snapshot()` is a live readout that falls to 0 a moment after
