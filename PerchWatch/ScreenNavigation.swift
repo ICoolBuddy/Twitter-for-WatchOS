@@ -45,16 +45,7 @@ extension EnvironmentValues {
 extension View {
     /// The photo viewer is a layer above the lists, not a screen of its own: without this the
     /// crown went on scrolling the feed behind an open photo.
-    @ViewBuilder
     func holdsStill(under media: MediaTarget?) -> some View {
-        #if DEBUG
-        switch UserDefaults.standard.string(forKey: "crownVariant") {
-        case "D": disabled(media != nil)
-        case "N": self
-        default: scrollDisabled(media != nil)
-        }
-        #else
         scrollDisabled(media != nil)
-        #endif
     }
 }

@@ -508,7 +508,10 @@ final class CrownRoutingTests: XCTestCase {
                 return .blocked("the post page did not open")
             }
             self.settle()
-            guard self.tapHittable("media.tile." + FixtureID.photoPost + ".0"),
+            // By crown: a finger swipe here can hang the app under XCUITest (seen since 1.0,
+            // never on the Watch), long before the photo this test is about.
+            self.crownIntoView("media.tile." + FixtureID.photoPost + ".0")
+            guard self.tapHittable("media.tile." + FixtureID.photoPost + ".0", attempts: 1),
                   self.element("media.viewer").waitForExistence(timeout: 10) else {
                 return .blocked("the post page's photo did not open the viewer")
             }
@@ -974,6 +977,33 @@ final class CrownRoutingTests: XCTestCase {
             report("S33", i, page || gone ? "MOVED" : "BLOCKED", note: page ? "post page opened" : gone ? "unavailable" : "BUG nothing opened")
             XCTAssertTrue(page || gone)
             app.terminate()
+        }
+    }
+
+    /// S34: a refresh of For You leaves Following where its reader left it.
+    func test63_S34_refreshLeavesOtherFeed() {
+        scenario("S34", probe: "feed.following") {
+            guard self.swipe(to: "feed.following", right: false) else { return .blocked("no Following") }
+            self.rotate(times: 2)
+            self.settle()
+            guard let before = self.read("feed.following")?.y, before > 100 else {
+                return .blocked("could not scroll Following down first")
+            }
+            guard self.swipe(to: "feed.forYou", right: true) else { return .blocked("no For You") }
+            let start = self.app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.35))
+            start.press(forDuration: 0.1, thenDragTo: self.app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.95)))
+            Thread.sleep(forTimeInterval: 4)
+            guard self.read("feed.forYou")?.raw.range(of: "fires[1-9]", options: .regularExpression) != nil else {
+                return .blocked("For You did not refresh")
+            }
+            guard self.swipe(to: "feed.following", right: false) else { return .blocked("no way back") }
+            self.settle()
+            let after = self.read("feed.following")
+            guard let after, abs(after.y - before) <= 5,
+                  after.raw.range(of: "fires[1-9]", options: .regularExpression) == nil else {
+                return .blocked("BUG Following moved: \(before) -> \(after?.raw.prefix(200) ?? "-")")
+            }
+            return .ready("For You refreshed, Following stayed at \(Int(before))")
         }
     }
 
@@ -1534,6 +1564,17 @@ final class CrownRoutingTests: XCTestCase {
 
     /// Taps the first on-screen, hittable copy of `identifier` (a pushed screen can
     /// leave the feed's copy of the same post in the tree underneath).
+    private func crownIntoView(_ identifier: String) {
+        for _ in 0..<10 {
+            let target = element(identifier)
+            let screen = app.frame
+            if target.exists, target.frame.height > 0, target.frame.midY > screen.height * 0.3,
+               target.frame.midY < screen.height * 0.9 { return }
+            rotate(clockwise: !(target.exists && target.frame.midY <= screen.height * 0.3), times: 1, delta: 0.1)
+            Thread.sleep(forTimeInterval: 0.4)
+        }
+    }
+
     private func tapHittable(_ identifier: String, attempts: Int = 6) -> Bool {
         for _ in 0..<attempts {
             let screen = app.frame
