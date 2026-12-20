@@ -27,6 +27,8 @@ struct ProfileScreen: View {
     @State private var following = false
     @State private var followers = 0
     @State private var followBusy = false
+    /// Bumped by every follow tap: an answer asked for before the tap may land after it.
+    @State private var followEpoch = 0
     @State private var confirmUnfollow = false
     @State private var tabTask: Task<Void, Never>?
 
@@ -248,7 +250,7 @@ struct ProfileScreen: View {
             list.reset()
         }
         loadedKey = key
-        if user == nil, let preview { apply(preview) }
+        if user == nil, let preview { apply(preview, epoch: followEpoch) }
         if let u = shownUser { configurePosts(for: u.id) }
         if fetchedProfile {
             // Back on the screen after a fetch that was cut short (a pushed post).
@@ -267,11 +269,12 @@ struct ProfileScreen: View {
         defer { loadingProfile = false }
         let client = app.client
         let name = screenName
+        let epoch = followEpoch
         do {
             let fresh = try await client.user(screenName: name)
             guard !Task.isCancelled else { return }
             fetchedProfile = true
-            apply(fresh)
+            apply(fresh, epoch: epoch)
             configurePosts(for: fresh.id)
             await seedAndLoad(userId: fresh.id)
         } catch {
@@ -288,11 +291,11 @@ struct ProfileScreen: View {
         }
     }
 
-    private func apply(_ u: XUser) {
+    private func apply(_ u: XUser, epoch: Int) {
         user = u
         profileError = nil
         // A fetch started before the follow tap must not flip the button back.
-        guard !followBusy else { return }
+        guard epoch == followEpoch, !followBusy else { return }
         following = u.following
         followers = u.followersCount
     }
@@ -341,6 +344,7 @@ struct ProfileScreen: View {
 
     private func toggleFollow(_ u: XUser) {
         guard !followBusy, !isSelf else { return }
+        followEpoch += 1
         let newValue = !following
         following = newValue
         followers = max(0, followers + (newValue ? 1 : -1))
