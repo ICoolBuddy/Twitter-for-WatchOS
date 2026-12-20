@@ -43,12 +43,13 @@ enum BackgroundRefresh {
     static func handle() async {
         // First, not last: a run that is cut short (or killed) must not be the last one.
         schedule()
+        // A wake-up asked for before the settings were switched off: not even a log in.
+        guard isNeeded else { return }
         let app = AppModel.shared
         // A background launch may run before AppModel's first `reloadState()`
         // Task has finished, so make sure the session/account state is loaded.
         await app.reloadState()
-        // `isNeeded` again: a wake-up asked for before the settings were switched off.
-        guard isNeeded, app.canBrowse, !ProcessInfo.processInfo.isLowPowerModeEnabled else { return }
+        guard app.canBrowse, !ProcessInfo.processInfo.isLowPowerModeEnabled else { return }
         await withTimeBudget { await refresh() }
     }
 
