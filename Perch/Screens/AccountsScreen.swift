@@ -7,7 +7,7 @@ struct AccountsScreen: View {
     @EnvironmentObject private var app: AppModel
     @EnvironmentObject private var sync: PhoneSync
     @State private var removing: XAccount?
-    @State private var sheet: Sheet?
+    @Binding var sheet: PhoneSheet?
     @State private var working = false
     @State private var path: [Page] = []
     /// Where the accounts' card really begins: the bird stands on it, whatever gap this
@@ -17,11 +17,6 @@ struct AccountsScreen: View {
     private let birdSize: CGFloat = 132
     /// How far the cards are from the screen's edge; the header lines up with them.
     private var cardInset: CGFloat { max(0, card?.minX ?? 16) }
-
-    private enum Sheet: String, Identifiable {
-        case login, paste
-        var id: String { rawValue }
-    }
 
     enum Page: String, Hashable { case face, privacy, help, debug }
 
@@ -102,12 +97,6 @@ struct AccountsScreen: View {
         } message: { account in
             Text("\(account.user.map { "@" + $0.screenName } ?? "It") goes from this iPhone and your Watch. On x.com nothing changes.")
         }
-        .sheet(item: $sheet) { sheet in
-            switch sheet {
-            case .login: LoginSheet { creds in await app.login(creds).message }
-            case .paste: NavigationStack { ManualLoginView { creds in await app.login(creds).message } }
-            }
-        }
     }
 
     // MARK: The sentence at the top
@@ -159,6 +148,8 @@ struct AccountsScreen: View {
         switch sync.linkState {
         case .upToDate:
             return Status(title: "Your Watch is ready", detail: "It has your account. You can close this app.")
+        case .connecting:
+            return Status(title: "Checking your Watch", detail: "One moment.")
         case .waiting:
             return Status(kind: .resend, title: "Now open Perch on your Watch", detail: "It picks up your account by itself.",
                           action: "Send it again")

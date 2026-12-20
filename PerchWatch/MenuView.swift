@@ -112,8 +112,11 @@ struct MenuView: View {
                 showAccounts = false
             })
         }
-        .task {
-            if failedPost == nil, let saved = DraftStore.failed(replyTo: nil) {
+        .task(id: app.activeAccountId) {
+            guard !posting else { return }
+            failedPost = nil
+            tooLongMessage = nil
+            if let saved = DraftStore.failed(replyTo: nil) {
                 if let why = TweetText.tooLong(saved) {
                     tooLongMessage = why
                 } else {
@@ -188,18 +191,20 @@ struct MenuView: View {
             postStatus = nil
             failedPost = nil
             tooLongMessage = why
-            DraftStore.saveFailed(body, replyTo: nil, tooLong: true)
+            DraftStore.saveFailed(body, replyTo: nil)
             return
         }
         tooLongMessage = nil
-        DraftStore.saveFailed(body, replyTo: nil)   // until it lands
+        let account = DraftStore.account
+        let client = app.client
+        DraftStore.saveFailed(body, replyTo: nil, account: account)   // until it lands
         posting = true
         Task {
             do {
-                _ = try await app.client.createTweet(text: body, replyTo: nil)
+                _ = try await client.createTweet(text: body, replyTo: nil)
                 Haptics.success()
                 failedPost = nil
-                DraftStore.clear(replyTo: nil)
+                DraftStore.clear(replyTo: nil, account: account)
                 posting = false
                 postStatus = "Posted"
                 try? await Task.sleep(nanoseconds: 2_000_000_000)
@@ -207,8 +212,8 @@ struct MenuView: View {
             } catch {
                 Haptics.failure()
                 posting = false
-                failedPost = body
-                DraftStore.saveFailed(body, replyTo: nil)
+                DraftStore.saveFailed(body, replyTo: nil, account: account)
+                if account == DraftStore.account { failedPost = body }
             }
         }
     }

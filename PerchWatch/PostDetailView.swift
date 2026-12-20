@@ -36,11 +36,14 @@ struct PostDetailView: View {
                              linkToPost: false,
                              clampLongText: false,
                              onOpenProfile: { profileTarget = ProfileTarget(user: $0) },
-                             onMedia: { mediaTarget = $0 })
+                             onMedia: { mediaTarget = $0 },
+                             onReplySent: {
+                                 Task { await list.refresh(merge: true) }
+                             })
 
-                // Only a first load with nothing to show (no cached thread) is an error
-                // wall; with a cached thread a failure is the footer's "message + Retry".
-                if case .failed(let e) = list.phase, head.thread == nil {
+                // With cached replies a failure is the footer's "message + Retry"; with
+                // none (`.failed` = the list is empty) there is no footer to say it.
+                if case .failed(let e) = list.phase {
                     ErrorStateView(error: e) { await list.refresh() }
                         .padding(.vertical, 8)
                 }
@@ -89,7 +92,11 @@ struct PostDetailView: View {
             ToolbarItem(placement: .confirmationAction) { SaveButton(tweet: focal) }
         }
         .task {
-            guard !configured else { return }
+            guard !configured else {
+                // Covered by another screen while the first load ran: SwiftUI cancelled it.
+                if !list.hasLoadedFirstPage, !list.isFetching { await list.refresh(merge: !list.isEmpty) }
+                return
+            }
             configured = true
             configure()
             // What was on screen last time this post was opened (offline support).

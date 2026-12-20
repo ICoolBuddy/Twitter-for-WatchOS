@@ -17,6 +17,8 @@ enum SyncStatus: Equatable {
 enum WatchLinkState: Equatable {
     /// WatchConnectivity is not available on this device.
     case unsupported
+    /// The link is still being set up: nothing is known about the Watch yet.
+    case connecting
     /// No Apple Watch is paired with this iPhone.
     case noWatch
     /// Paired, but Perch is not installed on the Watch.
@@ -61,6 +63,8 @@ final class PhoneSync: NSObject, ObservableObject, SyncChannel {
     /// activated session, so `refreshLinkState` clears them while it is inactive.
     @Published private(set) var isSupported = WCSession.isSupported()
     @Published private(set) var isActivated = false
+    /// The first activation ended, whatever came of it.
+    @Published private(set) var activationSettled = false
     @Published private(set) var isPaired = false
     @Published private(set) var isWatchAppInstalled = false
 
@@ -90,8 +94,9 @@ final class PhoneSync: NSObject, ObservableObject, SyncChannel {
         if let overridden = Self.debugLinkStateOverride { return overridden }
         #endif
         if !isSupported { return .unsupported }
-        // Still activating (or temporarily inactive): the Watch may be right there.
-        if !isActivated { return .waiting }
+        // Still activating: "open Perch on your Watch" would be a guess. Inactive later on,
+        // or activation failed: the Watch may be right there.
+        if !isActivated { return activationSettled ? .waiting : .connecting }
         if !isPaired { return .noWatch }
         if !isWatchAppInstalled { return .appNotInstalled }
         return isConfirmed ? .upToDate : .waiting
@@ -429,6 +434,7 @@ final class PhoneSync: NSObject, ObservableObject, SyncChannel {
 extension PhoneSync: WCSessionDelegate {
     nonisolated func session(_ session: WCSession, activationDidCompleteWith activationState: WCSessionActivationState, error: Error?) {
         Task { @MainActor in
+            self.activationSettled = true
             self.refreshLinkState()
             if activationState == .activated {
                 self.sendCurrentState()

@@ -42,7 +42,8 @@ struct BirdView: View {
             }
         }
         .aspectRatio(1, contentMode: .fit)
-        .onAppear { if !reduceMotion { lifted = true } }
+        .onAppear { lifted = !reduceMotion }
+        .onChange(of: reduceMotion) { _, reduced in lifted = !reduced }
         .accessibilityHidden(true)
     }
 

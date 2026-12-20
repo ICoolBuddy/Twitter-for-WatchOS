@@ -396,6 +396,11 @@ struct PostActionRow: View {
     @State private var tooLongMessage: String?
     /// Replies sent from this row (the count from X lags behind).
     @State private var sentReplies = 0
+    /// X's count when the first of them was sent. A refreshed count already has them.
+    @State private var countBeforeReplies = 0
+    private var shownReplyCount: Int {
+        sentReplies == 0 ? tweet.replyCount : max(tweet.replyCount, countBeforeReplies + sentReplies)
+    }
     /// The post page reloads its thread after a reply lands (the new reply is not in
     /// the page it already has).
     var onReplySent: (() -> Void)? = nil
@@ -477,7 +482,7 @@ struct PostActionRow: View {
     private var replyButton: some View {
         #if os(watchOS)
         TextFieldLink(prompt: Text("Reply"), label: {
-            glyph("bubble.left", active: false, color: .secondary, count: tweet.replyCount + sentReplies)
+            glyph("bubble.left", active: false, color: .secondary, count: shownReplyCount)
         }, onSubmit: { text in
             send(text)
         })
@@ -487,8 +492,8 @@ struct PostActionRow: View {
         #else
         // TextFieldLink is watchOS-only and the iPhone has no reply composer: show the
         // count, not a button that does nothing.
-        glyph("bubble.left", active: false, color: .secondary, count: tweet.replyCount + sentReplies)
-            .accessibilityLabel("\(tweet.replyCount + sentReplies) replies")
+        glyph("bubble.left", active: false, color: .secondary, count: shownReplyCount)
+            .accessibilityLabel("\(shownReplyCount) replies")
         #endif
     }
 
@@ -558,11 +563,12 @@ struct PostActionRow: View {
             replyStatus = nil
             failedReply = nil
             tooLongMessage = why
-            DraftStore.saveFailed(body, replyTo: replyTo, tooLong: true)
+            DraftStore.saveFailed(body, replyTo: replyTo)
             return
         }
         tooLongMessage = nil
-        DraftStore.saveFailed(body, replyTo: replyTo)   // until it lands
+        let account = DraftStore.account
+        DraftStore.saveFailed(body, replyTo: replyTo, account: account)   // until it lands
         sendingReply = true
         statusToken += 1
         let token = statusToken
@@ -573,7 +579,8 @@ struct PostActionRow: View {
                 Haptics.success()
                 sendingReply = false
                 failedReply = nil
-                DraftStore.clear(replyTo: replyTo)
+                DraftStore.clear(replyTo: replyTo, account: account)
+                if sentReplies == 0 { countBeforeReplies = tweet.replyCount }
                 sentReplies += 1
                 onReplySent?()
                 withAnimation(.easeOut(duration: 0.15)) { replyStatus = "Sent" }
@@ -585,7 +592,7 @@ struct PostActionRow: View {
                 Haptics.failure()
                 sendingReply = false
                 // Keep the text: the row turns into a retry button until it works.
-                DraftStore.saveFailed(body, replyTo: replyTo)
+                DraftStore.saveFailed(body, replyTo: replyTo, account: account)
                 withAnimation(.easeOut(duration: 0.15)) {
                     replyStatus = nil
                     failedReply = body

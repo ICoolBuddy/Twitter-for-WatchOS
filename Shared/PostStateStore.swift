@@ -220,8 +220,10 @@ final class PostStateStore: ObservableObject {
                     // send it again as soon as the connection is back.
                     enqueue(PendingAction(kind: key.kind, tweetId: key.tweetId, on: want, accountId: account))
                 } else {
+                    // Refused for good: the post shows what X has, and nothing stays queued.
                     if let c = confirmed[key] { revert(key, to: c) }
                     Haptics.failure()
+                    removeQueued(key, account: account)
                 }
                 return
             }
@@ -268,21 +270,14 @@ final class PostStateStore: ObservableObject {
             let key = Key(kind: action.kind, tweetId: action.tweetId)
             // A worker is already sending a newer state for this post.
             if running.contains(key) { removeQueued(key, account: account); continue }
-            do {
-                try await send(action.kind, on: action.on, tweetId: action.tweetId, client: client)
-                guard account == accountId else { return }
-                confirmed[key] = action.on
-                remove(action)
-            } catch {
-                guard account == accountId else { return }
-                let e = XError.from(error)
-                if e.isTransientWhileOffline { return }
-                // Permanently refused: the optimistic state must go back, or the post
-                // shows "liked" for the rest of the session (the online path reverts).
-                if let c = confirmed[key] { revert(key, to: c) }
-                Haptics.failure()
-                remove(action)
-            }
+            // The same worker a tap uses: taken back while it is being sent, the new wish
+            // is sent after it. Sent from here, that second tap was lost and X kept the first.
+            desired[key] = action.on
+            running.insert(key)
+            await drive(key, client: client, account: account)
+            guard account == accountId else { return }
+            // Still queued: the connection is not back.
+            if queue.contains(where: { $0.kind == key.kind && $0.tweetId == key.tweetId && belongsToActive($0) }) { return }
         }
     }
 
@@ -296,11 +291,6 @@ final class PostStateStore: ObservableObject {
         let before = queue.count
         queue.removeAll { $0.kind == key.kind && $0.tweetId == key.tweetId && $0.accountId == account }
         if queue.count != before { saveQueue() }
-    }
-
-    private func remove(_ action: PendingAction) {
-        if let i = queue.firstIndex(of: action) { queue.remove(at: i) }
-        saveQueue()
     }
 
     private func loadQueue() {

@@ -26,7 +26,9 @@ final class AppModel: ObservableObject {
     @Published private(set) var isLoggedIn = false
     @Published private(set) var client: XClient
     @Published private(set) var accounts: [XAccount] = []
-    @Published private(set) var activeAccountId: String?
+    @Published private(set) var activeAccountId: String? {
+        didSet { DraftStore.account = activeAccountId }
+    }
     @Published private(set) var badge = XBadgeCounts(notifications: 0, dms: 0)
     /// The active account's profile. Only `AppModel` fetches it (`loadViewer`).
     @Published private(set) var viewer: XUser?
@@ -58,6 +60,8 @@ final class AppModel: ObservableObject {
     private var lastBadgeFetch: Date = .distantPast
     private var refreshingEndpoints = false
     /// Bumped when the notifications were marked as seen.
+    /// The account an unread count is being asked for right now.
+    private var badgeRequest: String?
     private var badgeStamp = 0
     /// Never poll X more often than this in the background.
     static let pollInterval: TimeInterval = 15 * 60
@@ -270,6 +274,9 @@ final class AppModel: ObservableObject {
             rebuildClient()
         }
         await reloadState()
+        // The last one removed is a logout: the Watch is told now, or as soon as it can be
+        // reached. An empty account list alone is not sent again if this attempt fails.
+        if accounts.isEmpty { sync?.sendLogout() }
     }
 
     /// `propagate`: tell the other device to log out too (the iPhone's own sync would
@@ -371,12 +378,14 @@ final class AppModel: ObservableObject {
         guard Date().timeIntervalSince(updated) > 48 * 3600 else { return }
         refreshingEndpoints = true
         defer { refreshingEndpoints = false }
-        UserDefaults.standard.set(Date(), forKey: key)
         do {
             let found = try await EndpointDiscovery().discover(base: await store.config)
             await store.setConfig(found)
+            UserDefaults.standard.set(Date(), forKey: key)
             await reloadState()
         } catch {
+            // Offline is not a check: try again in ten minutes, not in twelve hours.
+            UserDefaults.standard.set(Date().addingTimeInterval(-12 * 3600 + 600), forKey: key)
             await RequestLog.shared.record(method: "-", url: nil, status: nil, durationMs: 0,
                                            note: "automatic endpoint refresh failed: \(error)")
         }
@@ -397,12 +406,16 @@ final class AppModel: ObservableObject {
 
     /// Throttled to one request per 15 minutes unless `force`.
     func refreshBadge(force: Bool = false) async {
+        // The menu and the wrist raise can ask at the same moment: one request answers both.
+        guard badgeRequest == nil || badgeRequest != activeAccountId else { return }
         // Settings > Notifications > "Check for new ones": off means not one request, from
         // the menu, the wrist-raise and the background alike (they all come through here).
         guard canBrowse, PerchSettings.isOn(PerchSettings.checkNotifications) else { return }
         guard force || Date().timeIntervalSince(lastBadgeFetch) > Self.pollInterval else { return }
         let stamp = badgeStamp
         let account = activeAccountId
+        badgeRequest = account
+        defer { if badgeRequest == account { badgeRequest = nil } }
         do {
             let b = try await client.badgeCounts()
             // Read or switched while this was in flight: the answer is about the past.

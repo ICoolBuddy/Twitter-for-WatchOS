@@ -203,6 +203,7 @@ struct DiagnosticsScreen: View {
     private var watchLinkText: String {
         switch sync.linkState {
         case .unsupported: return "WatchConnectivity unavailable"
+        case .connecting: return "Connecting"
         case .noWatch: return "No paired Watch"
         case .appNotInstalled: return "App not installed"
         case .waiting: return "Waiting for confirmation"

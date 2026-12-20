@@ -3,13 +3,7 @@ import XKit
 
 /// No account yet: what this is, in two lines, and the way in.
 struct WelcomeScreen: View {
-    @EnvironmentObject private var app: AppModel
-    @State private var sheet: Sheet?
-
-    private enum Sheet: String, Identifiable {
-        case login, paste, privacy
-        var id: String { rawValue }
-    }
+    @Binding var sheet: PhoneSheet?
 
     var body: some View {
         GeometryReader { screen in
@@ -31,16 +25,6 @@ struct WelcomeScreen: View {
                 Color(.systemBackground).frame(height: 120)
             }
             .ignoresSafeArea()
-        }
-        .sheet(item: $sheet) { sheet in
-            switch sheet {
-            case .login:
-                LoginSheet { creds in await app.login(creds).message }
-            case .paste:
-                NavigationStack { ManualLoginView { creds in await app.login(creds).message } }
-            case .privacy:
-                NavigationStack { PrivacyPage(isSheet: true) }
-            }
         }
     }
 

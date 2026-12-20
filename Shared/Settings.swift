@@ -151,31 +151,36 @@ enum StartFeed: String, CaseIterable, Identifiable {
 /// cannot be pre-filled, so this is the only draft that exists: the one you already
 /// dictated once.
 enum DraftStore {
-    private static func key(replyTo: String?) -> String {
+    /// Whose drafts these are (set by `AppModel`): a text dictated as one account must
+    /// never be offered, or sent, as another. Senders note it before they start.
+    static var account: String?
+
+    private static func key(_ replyTo: String?, _ account: String?) -> String {
+        oldKey(replyTo) + "@" + (account ?? "none")
+    }
+    /// Where drafts were kept before they had an owner.
+    private static func oldKey(_ replyTo: String?) -> String {
         replyTo.map { "perch.replyDraft.\($0)" } ?? "perch.postDraft"
     }
-    /// A draft that can never be sent from the Watch (over the limit). Remembering
-    /// this separately is what stops the row from offering a retry that fails again.
-    private static func tooLongKey(_ replyTo: String?) -> String { key(replyTo: replyTo) + ".tooLong" }
 
     static func failed(replyTo: String?) -> String? {
-        UserDefaults.standard.string(forKey: key(replyTo: replyTo))
+        let defaults = UserDefaults.standard
+        // A draft from before the update goes to the account that finds it, once.
+        if account != nil, let old = defaults.string(forKey: oldKey(replyTo)) {
+            defaults.removeObject(forKey: oldKey(replyTo))
+            if defaults.string(forKey: key(replyTo, account)) == nil {
+                defaults.set(old, forKey: key(replyTo, account))
+            }
+        }
+        return defaults.string(forKey: key(replyTo, account))
     }
 
-    /// True when the stored draft is over the limit: it must be edited on the iPhone,
-    /// not retried here.
-    static func isTooLong(_ replyTo: String?) -> Bool {
-        UserDefaults.standard.bool(forKey: tooLongKey(replyTo))
+    static func saveFailed(_ text: String, replyTo: String?, account: String? = DraftStore.account) {
+        UserDefaults.standard.set(text, forKey: key(replyTo, account))
     }
 
-    static func saveFailed(_ text: String, replyTo: String?, tooLong: Bool = false) {
-        UserDefaults.standard.set(text, forKey: key(replyTo: replyTo))
-        UserDefaults.standard.set(tooLong, forKey: tooLongKey(replyTo))
-    }
-
-    static func clear(replyTo: String?) {
-        UserDefaults.standard.removeObject(forKey: key(replyTo: replyTo))
-        UserDefaults.standard.removeObject(forKey: tooLongKey(replyTo))
+    static func clear(replyTo: String?, account: String? = DraftStore.account) {
+        UserDefaults.standard.removeObject(forKey: key(replyTo, account))
     }
 }
 
