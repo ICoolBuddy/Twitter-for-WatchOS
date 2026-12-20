@@ -311,6 +311,8 @@ final class FeedActivity: ObservableObject {
 /// report never re-renders a list.
 final class LoadingGlow: ObservableObject {
     @Published private(set) var isOn = false
+    /// The pull that comes before a refresh, on the same rim.
+    let pull = RimPull()
     private var sources: Set<UUID> = []
 
     func set(_ source: UUID, loading: Bool) {
@@ -358,7 +360,12 @@ extension View {
 struct ScreenGlow: View {
     @ObservedObject var glow: LoadingGlow
 
-    var body: some View { EdgeGlow(loading: glow.isOn) }
+    var body: some View {
+        ZStack {
+            EdgeGlow(loading: glow.isOn)
+            PullRim(pull: glow.pull)
+        }
+    }
 }
 
 /// Corner radius of the watch display, so the glow follows the screen edge
@@ -445,7 +452,7 @@ struct EdgeGlow: View {
 /// off quadratically, instead of blurring a full-screen layer, which is costly
 /// on the Watch GPU. `drawingGroup()` flattens the bands into one layer once,
 /// so the light behind it can turn without redrawing them.
-private struct GlowShape: View {
+struct GlowShape: View {
     /// Number of bands and the width of each, in points.
     private static let bands = 10
     private static let band: CGFloat = 1.4

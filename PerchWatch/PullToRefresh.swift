@@ -3,21 +3,16 @@ import WatchKit
 import XKit
 
 /// Pull-to-refresh for watchOS scroll views (watchOS accepts `.refreshable` but
-/// draws nothing). Like iOS: pull past the threshold (a stretchy arrow grows down
-/// from under the clock into the gap the pull opens, flips up with a haptic when
-/// it is far enough) and the refresh starts when you *let go*, not the moment the
-/// threshold is crossed.
+/// draws nothing). Like iOS: pull past the threshold (the rim of the screen fills from
+/// the top down both sides and closes with a haptic when it is far enough, see `PullRim`)
+/// and the refresh starts when you *let go*, not the moment the threshold is crossed.
 ///
 /// The Digital Crown is the primary input on the Watch, so it gets its own path:
 /// turning it up at the top rubber-bands a few points per detent, those add up,
 /// and the refresh starts as soon as there is enough travel — no "release" wait
 /// (watchOS never reports one for the crown) and a much shorter travel than a
-/// finger needs. If the crown stops short, the arrow clears itself after a moment
-/// instead of sitting on screen until the next scroll.
-///
-/// The indicator lives at the very top, in the empty space the pull opens (not a
-/// floating pill in the middle of the screen), and is removed the moment a
-/// refresh ends; only a short "Updated" line stays.
+/// finger needs. If the crown stops short, the rim empties itself after a moment
+/// instead of staying lit until the next scroll.
 struct PullToRefresh: ViewModifier {
     let isRefreshing: Bool
     /// The last refresh failed: the line says so instead of "Updated".
@@ -46,15 +41,14 @@ struct PullToRefresh: ViewModifier {
 
     @State private var tracker = OverscrollTracker()
     @State private var pull = PullState()
+    @Environment(\.loadingGlow) private var glow
     @State private var idleTask: Task<Void, Never>?
     @State private var decayTask: Task<Void, Never>?
 
     func body(content: Content) -> some View {
         content
-            .overlay(alignment: .top) {
-                PullIndicator(state: pull)
-                    .allowsHitTesting(false)
-            }
+            .onAppear { pull.rim = glow.pull }
+            .onDisappear { pull.reset() }
             // The status the owner liked: a flat black pill at the bottom edge.
             .overlay(alignment: .bottom) {
                 if showsIndicator {
@@ -63,14 +57,11 @@ struct PullToRefresh: ViewModifier {
                         .allowsHitTesting(false)
                 }
             }
-            .onScrollGeometryChange(for: CGSize.self) { geo in
-                // width: overscroll (positive while dragged down past the top);
-                // height: the top inset, where the toolbar and clock are.
-                CGSize(width: -(geo.contentOffset.y + geo.contentInsets.top),
-                       height: geo.contentInsets.top)
-            } action: { _, g in
-                pull.topInset = g.height
-                update(g.width)
+            .onScrollGeometryChange(for: CGFloat.self) { geo in
+                // Overscroll: positive while dragged down past the top.
+                -(geo.contentOffset.y + geo.contentInsets.top)
+            } action: { _, overscroll in
+                update(overscroll)
             }
             .onScrollPhaseChange { _, phase in
                 #if DEBUG
@@ -87,7 +78,7 @@ struct PullToRefresh: ViewModifier {
                 // Do NOT zero the crown travel here: watchOS reports a crown turn as
                 // `.interacting` too, and this reset (once per turn) is why ten turns
                 // never added up (trace: 271 pt seen, counter stuck at 4).
-                // Released (finger up) while the arrow pointed up: a real pull.
+                // Released (finger up) while the rim was closed: a real pull.
                 if phase != .interacting, tracker.ready { fire() }
                 // Momentum is not a pull. A fast flick to the top rubber-bands tens of
                 // points while the finger is up; those frames used to count as crown
@@ -98,7 +89,7 @@ struct PullToRefresh: ViewModifier {
                     if tracker.fromTop {
                         // The band unwinding after a turn: the travel waits for the next
                         // turn. Zeroing it here is why only one hard spin could refresh.
-                        pull.set(progress: tracker.crown / Self.crownThreshold, gap: 0)
+                        pull.set(tracker.crown / Self.crownThreshold)
                         scheduleCrownIdle()
                     } else {
                         tracker.crown = 0
@@ -189,7 +180,7 @@ struct PullToRefresh: ViewModifier {
         let finger = max(0, overscroll) / Self.threshold
         let crown = t.crown / Self.crownThreshold
         let progress = min(1, max(finger, crown))
-        pull.set(progress: progress, gap: max(0, overscroll))
+        pull.set(progress)
         if progress >= 1 {
             setReady(true)
             // Finger down: wait for the release (it can still be pushed back).
@@ -243,7 +234,6 @@ struct PullToRefresh: ViewModifier {
         guard tracker.ready != ready else { return }
         tracker.ready = ready
         if ready { Haptics.click() }
-        pull.ready = ready          // `PullIndicator` animates it
     }
 
     private func fire() {
@@ -257,91 +247,110 @@ struct PullToRefresh: ViewModifier {
         tracker.crown = 0
         tracker.last = 0
         setReady(false)
-        pull.reset()
+        pull.fire()
         Task { await action() }
     }
 }
 
-/// What the indicator draws; the only observable part of the pull.
-final class PullState: ObservableObject {
+/// One list's hand on the rim. Every list of a layer shares the same rim, and a feed that
+/// is off screen resets its pull too (its refresh ended): only the list that is being
+/// pulled may change what is drawn.
+final class PullState {
+    weak var rim: RimPull?
+    private let id = UUID()
+
+    func set(_ progress: CGFloat) { rim?.set(progress, by: id) }
+    func reset() { rim?.cancel(by: id) }
+    func fire() { rim?.fire(by: id) }
+}
+
+/// How much of a pull the rim shows. Observed by `PullRim` only.
+final class RimPull: ObservableObject {
     /// 0…1 of a full pull.
     @Published private(set) var progress: CGFloat = 0
-    /// Points the list is pulled down (the empty space above the first post).
-    @Published private(set) var gap: CGFloat = 0
-    /// Past the threshold: letting go refreshes.
-    @Published var ready = false
-    var topInset: CGFloat = 0
+    /// The refresh started: the full rim fades into the running light.
+    @Published private(set) var fired = false
+    private var owner: UUID?
 
     /// A frame-by-frame value: publish only visible changes.
-    func set(progress value: CGFloat, gap: CGFloat) {
-        if abs(value - progress) > 0.02 || (value == 0 && progress != 0) || (value == 1 && progress != 1) {
-            progress = value
-        }
-        if abs(gap - self.gap) > 0.5 || (gap == 0 && self.gap != 0) {
-            self.gap = gap
-        }
+    func set(_ value: CGFloat, by id: UUID) {
+        let value = min(1, max(0, value))
+        guard !fired, owner == id || value > 0.02 else { return }
+        owner = id
+        if abs(value - progress) > 0.01 || (value == 1 && progress != 1) { progress = value }
     }
 
-    func reset() {
-        progress = 0
-        gap = 0
-        ready = false
+    func cancel(by id: UUID) {
+        guard owner == id, !fired else { return }
+        owner = nil
+        if progress != 0 { progress = 0 }
+    }
+
+    func fire(by id: UUID) {
+        guard !fired else { return }
+        owner = id
+        progress = 1
+        fired = true
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(450))
+            // Emptied while it is invisible, shown again after that: together they flashed.
+            progress = 0
+            try? await Task.sleep(for: .milliseconds(50))
+            owner = nil
+            fired = false
+        }
     }
 }
 
-/// The pull indicator. Everything is anchored to the CONTENT TOP, not the screen:
-/// the overlay's coordinate space starts there (the nav bar/clock are the
-/// `contentInsets` above it), so adding the inset again put the old arrow a full
-/// inset down — mid-screen.
-///
-/// - while pulling, the glyph rides the content top 1:1 with the gap (plus a shaft
-///   that grows), so it is always in the empty space the pull opens;
-/// - a crown turn opens almost no gap, so it gets a thin tick that grows instead
-///   of an arrow floating over the rows;
-/// - while refreshing it draws nothing: the light around the screen says it (a spinner here
-///   ran behind the screen's title).
-private struct PullIndicator: View {
-    @ObservedObject var state: PullState
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    private static let box: CGFloat = 30      // constant: no layout churn per frame
+/// The pull, drawn on the rim of the screen: it fills in the chosen colour from the top down
+/// both sides, and the two bright ends meet at the bottom when letting go refreshes.
+struct PullRim: View {
+    @ObservedObject var pull: RimPull
+    @AppStorage(PerchSettings.accent) private var accentRaw = AccentChoice.blue.rawValue
 
     var body: some View {
-        glyph
-            .frame(width: Self.box, height: Self.box, alignment: .bottom)
-            .frame(maxWidth: .infinity)
-            .opacity(alpha)
-            .offset(y: bottom - Self.box)     // a transform, never padding
-            .animation(reduceMotion ? nil : .spring(response: 0.25, dampingFraction: 0.8), value: state.ready)
-    }
-
-    /// Glyph bottom edge in the overlay's space (0 = content top at rest).
-    private var bottom: CGFloat {
-        return state.gap >= 12 ? state.gap - 3 : state.gap
-    }
-
-    private var alpha: CGFloat {
-        if state.gap < 12 { return min(1, state.progress * 3) }
-        return min(1, max(0, (state.gap - 2) / 6))
-    }
-
-    @ViewBuilder private var glyph: some View {
-        if state.gap >= 12 {
-            VStack(spacing: 0) {
-                Capsule()
-                    .fill(Color.white)
-                    .frame(width: 3, height: min(12, max(0, state.gap - 20)))
-                Image(systemName: "chevron.down")
-                    .font(.system(size: 14, weight: .bold))
-                    .rotationEffect(.degrees(state.ready ? 180 : 0))
-            }
-            .foregroundStyle(.white)
-        } else if state.progress > 0.02 {
-            // The crown: no space is created, so no arrow — a growing underline.
-            Capsule()
-                .fill(Color.white.opacity(0.85))
-                .frame(width: 10 + 24 * min(1, state.progress), height: 2)
+        let color = (AccentChoice(rawValue: accentRaw) ?? .blue).color
+        ZStack {
+            half(color)
+            half(color).scaleEffect(x: -1)
         }
+        // Given up: it runs back up to the top and fades on the way.
+        .opacity(pull.progress == 0 ? 0 : 0.55 + 0.45 * pull.progress)
+        .animation(pull.fired ? nil : .easeOut(duration: pull.progress == 0 ? 0.25 : 0.14), value: pull.progress)
+        .opacity(pull.fired ? 0 : 1)
+        .animation(.easeOut(duration: 0.35), value: pull.fired)
+        .ignoresSafeArea()
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+
+    private func half(_ color: Color) -> some View {
+        ZStack {
+            color
+                .mask { GlowShape() }
+                // Wide enough for the whole glow; only its length matters.
+                .mask { HalfRim().trim(from: 0, to: pull.progress).stroke(lineWidth: 40) }
+            HalfRim()
+                .trim(from: max(0, pull.progress - 0.07), to: pull.progress)
+                .stroke(.white, style: StrokeStyle(lineWidth: 5, lineCap: .round))
+                .blur(radius: 1.5)
+        }
+    }
+}
+
+/// The right half of the display's edge, from the middle of the top to the middle of the
+/// bottom: a `RoundedRectangle` does not say where its path begins.
+private struct HalfRim: Shape {
+    func path(in rect: CGRect) -> Path {
+        let r = min(DisplayShape.cornerRadius, rect.width / 2, rect.height / 2)
+        var p = Path()
+        p.move(to: CGPoint(x: rect.midX, y: rect.minY))
+        p.addArc(tangent1End: CGPoint(x: rect.maxX, y: rect.minY),
+                 tangent2End: CGPoint(x: rect.maxX, y: rect.midY), radius: r)
+        p.addArc(tangent1End: CGPoint(x: rect.maxX, y: rect.maxY),
+                 tangent2End: CGPoint(x: rect.midX, y: rect.maxY), radius: r)
+        p.addLine(to: CGPoint(x: rect.midX, y: rect.maxY))
+        return p
     }
 }
 

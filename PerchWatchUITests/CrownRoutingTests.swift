@@ -1086,6 +1086,14 @@ final class CrownRoutingTests: XCTestCase {
         let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45))
         start.press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.98)))
         for i in 0..<4 { shot("104-refresh-\(i)"); Thread.sleep(forTimeInterval: 0.35) }
+        Thread.sleep(forTimeInterval: 10)
+        // Slowly, held past the threshold, then let go: the rim fills and closes.
+        start.press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.98)),
+                    withVelocity: .slow, thenHoldForDuration: 1)
+        Thread.sleep(forTimeInterval: 11)
+        // The same by crown, a light turn at a time.
+        for i in 0..<4 { rotate(clockwise: false, times: 1, delta: 0.4); shot("105-crown-\(i)") }
+        Thread.sleep(forTimeInterval: 3)
         XCTFail("SHOT8 keeps its recording")
     }
 
