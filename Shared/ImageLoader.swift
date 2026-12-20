@@ -218,22 +218,21 @@ final class ImageLoader: @unchecked Sendable {
     /// memory or on disk are skipped. Not `async`, so no caller has to await it; callers
     /// that want to spend their background budget on it can `await` the returned task.
     @discardableResult
-    func prefetch(_ urls: [URL], maxPixel: Int) -> Task<Void, Never> {
-        prefetchItems(urls.map { (url: $0, maxPixel: maxPixel) })
-    }
+    func prefetch(_ pictures: [Picture]) -> Task<Void, Never> { prefetchItems(pictures) }
 
     /// Warms the exact images a feed page is about to display. For work with a budget
     /// (background refresh); a list on screen uses `lookAhead`.
     @discardableResult
-    func prefetchFeed(_ tweets: [XTweet]) -> Task<Void, Never> {
-        prefetchItems(Self.pictures(of: Array(tweets.prefix(LinkBudget.prefetchPostCount))))
+    func prefetchFeed(_ tweets: [XTweet], saved: Set<String> = []) -> Task<Void, Never> {
+        prefetchItems(Self.pictures(of: Array(tweets.prefix(LinkBudget.prefetchPostCount)), saved: saved))
     }
 
     typealias Picture = (url: URL, maxPixel: Int)
 
     /// Every picture these posts show in a list, in reading order, with the decode size
     /// their rows ask for (the same cache key, or the row would still start grey).
-    static func pictures(of tweets: [XTweet]) -> [Picture] {
+    /// `saved`: posts whose pictures are in the Saved folder; their rows show those files.
+    static func pictures(of tweets: [XTweet], saved: Set<String> = []) -> [Picture] {
         var items: [Picture] = []
         var seen = Set<String>()
         func add(_ url: URL?, _ maxPixel: Int) {
@@ -254,8 +253,8 @@ final class ImageLoader: @unchecked Sendable {
             add(t.author.avatarLargeURL ?? t.author.avatarURL, avatarPixels)
             // Only what the lists will really show (Settings > Display > Photos).
             switch PerchSettings.photoStyle {
-            case .large: addMedia(t.media, cappedAt: nil)
-            case .small: addMedia(t.media, cappedAt: PhotoStyle.smallHeight)
+            case .large: if !saved.contains(t.id) { addMedia(t.media, cappedAt: nil) }
+            case .small: if !saved.contains(t.id) { addMedia(t.media, cappedAt: PhotoStyle.smallHeight) }
             case .hidden: continue
             }
             // A quoted post shows one capped thumbnail and no profile picture.
@@ -280,12 +279,12 @@ final class ImageLoader: @unchecked Sendable {
     }
 
     /// The same for list rows: posts, conversations and people.
-    static func pictures(of items: [TimelineItem]) -> [Picture] {
+    static func pictures(of items: [TimelineItem], saved: Set<String> = []) -> [Picture] {
         items.flatMap { item -> [Picture] in
             if case .user(let u) = item {
                 return (u.avatarLargeURL ?? u.avatarURL).map { [($0, avatarPixels)] } ?? []
             }
-            return pictures(of: item.tweets)
+            return pictures(of: item.tweets, saved: saved)
         }
     }
 
@@ -315,7 +314,8 @@ final class ImageLoader: @unchecked Sendable {
         // A capped thumbnail (quote, notification: 80–90 pt tall) decodes smaller: the feed
         // size of a tall screenshot is megabytes of the memory cache.
         guard let height else { return base }
-        return (base.url, min(base.maxPixel, max(200, Int(height * 2.5))))
+        // Drawn at 250 px at most: X's 680 px file is plenty, also for a tall screenshot.
+        return (media.feedURL, min(base.maxPixel, max(200, Int(height * 2.5))))
     }
 
     static func feedImage(for media: XMedia) -> (url: URL, maxPixel: Int) {
@@ -568,6 +568,8 @@ struct RemoteImage: View {
     @State private var failed = false
 
     private static let placeholderPixels = 200
+    /// A tall photo's feed copy and full copy are one file decoded at two sizes.
+    private struct LoadKey: Hashable { let url: URL?; let maxPixel: Int }
 
     init(url: URL?, placeholderURL: URL? = nil, maxPixel: Int = 300, contentMode: ContentMode = .fill,
          fallbackURL: URL? = nil, fallbackMaxPixel: Int = 300, onFailure: ((Bool) -> Void)? = nil) {
@@ -604,7 +606,7 @@ struct RemoteImage: View {
             }
         }
         .clipped()
-        .task(id: url) { await loadFull() }
+        .task(id: LoadKey(url: url, maxPixel: maxPixel)) { await loadFull() }
         .onChange(of: failed) { _, value in onFailure?(value) }
         .task(id: placeholderURL) { await loadPlaceholder() }
     }
@@ -641,11 +643,13 @@ struct RemoteImage: View {
         if image == nil, let fallbackURL {
             image = ImageLoader.shared.cached(fallbackURL, maxPixel: fallbackMaxPixel)
         }
-        // The task only restarts when the URL changes, so a download that failed once
+        // The task only restarts for another picture or size, so a download that failed once
         // used to stay broken for as long as the row stayed on screen: retry, backing off.
         for attempt in 0..<3 {
             do {
-                image = try await ImageLoader.shared.load(url, maxPixel: maxPixel)
+                let loaded = try await ImageLoader.shared.load(url, maxPixel: maxPixel)
+                // Replaced meanwhile by a newer request, which may have finished first.
+                if !Task.isCancelled { image = loaded }
                 return
             } catch {
                 if error is CancellationError || Task.isCancelled { return }
@@ -678,7 +682,8 @@ struct RemoteImage: View {
         // spend a second download on the preview when it is not.
         try? await Task.sleep(for: .milliseconds(150))
         guard !Task.isCancelled, image == nil else { return }
-        placeholder = try? await ImageLoader.shared.load(placeholderURL, maxPixel: Self.placeholderPixels)
+        let loaded = try? await ImageLoader.shared.load(placeholderURL, maxPixel: Self.placeholderPixels)
+        if !Task.isCancelled { placeholder = loaded }
     }
 }
 

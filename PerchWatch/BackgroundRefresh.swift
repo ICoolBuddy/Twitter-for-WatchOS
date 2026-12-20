@@ -66,7 +66,10 @@ enum BackgroundRefresh {
         await ComplicationPublisher.publish()
         guard !Task.isCancelled, !warm.isEmpty, PerchSettings.isOn(PerchSettings.preload) else { return }
         // Last, with whatever is left of the budget: the images the feed opens on.
-        let images = ImageLoader.shared.prefetchFeed(Array(warm.prefix(8)))
+        let first = Array(warm.prefix(8))
+        let images = ImageLoader.shared.prefetchFeed(first, saved: Set(first.map(\.displayed.id).filter {
+            SavedStore.shared.localPhoto(tweetID: $0, index: 0) != nil
+        }))
         await withTaskCancellationHandler { await images.value } onCancel: { images.cancel() }
     }
 

@@ -396,8 +396,13 @@ extension PagedList where Item == TimelineItem {
     func keepPicturesReady(while active: @escaping @MainActor () -> Bool = { true }) {
         onPosition = { near, far in
             guard active() else { return }
-            ImageLoader.shared.lookAhead(near: ImageLoader.pictures(of: near),
-                                         far: ImageLoader.pictures(of: far))
+            #if os(watchOS)
+            let saved = SavedStore.shared.withLocalPictures(near + far)
+            #else
+            let saved: Set<String> = []
+            #endif
+            ImageLoader.shared.lookAhead(near: ImageLoader.pictures(of: near, saved: saved),
+                                         far: ImageLoader.pictures(of: far, saved: saved))
         }
     }
 }

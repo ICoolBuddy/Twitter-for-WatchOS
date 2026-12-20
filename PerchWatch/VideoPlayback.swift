@@ -52,6 +52,11 @@ final class VideoPlayback: ObservableObject {
     private var commandTokens: [(MPRemoteCommand, Any)] = []
     private var lastNowPlaying = Date.distantPast
     private var backgroundSession = false
+    /// Its number, so closing an old video never silences the one opened after it.
+    private var sessionToken = 0
+    /// The page is on screen. The audio session can take seconds to start (the route
+    /// picker): a video that was swiped away meanwhile must not begin to play.
+    private var wantsPlayback = false
 
     /// Quality level used per post, for this app run.
     private static var chosenLevel: [String: Int] = [:]
@@ -59,6 +64,7 @@ final class VideoPlayback: ObservableObject {
     // MARK: Lifecycle
 
     func start(_ media: XMedia, title: String? = nil, caption: String? = nil) {
+        wantsPlayback = true
         if mediaId == media.id {
             player.play()
             startTicker()
@@ -70,6 +76,7 @@ final class VideoPlayback: ObservableObject {
             return
         }
         stop()
+        wantsPlayback = true
         mediaId = media.id
         retriedNetworkFailure = false
         endedFlag = false
@@ -110,14 +117,16 @@ final class VideoPlayback: ObservableObject {
             return
         }
         let id = media.id
-        BackgroundAudio.activate { [weak self] background in
+        BackgroundAudio.activate { [weak self] background, token in
             guard let self, self.mediaId == id else {
                 // The viewer went away while the session was still activating (the
                 // route picker can take seconds): nothing else would ever turn it off.
-                if background { BackgroundAudio.deactivate() }
+                if background { BackgroundAudio.deactivate(token) }
                 return
             }
             self.backgroundSession = background
+            self.sessionToken = token
+            guard self.wantsPlayback else { return }
             self.player.play()
             if background {
                 self.registerRemoteCommands()
@@ -143,6 +152,7 @@ final class VideoPlayback: ObservableObject {
     /// playback that is not happening. The audio session stays up so coming back keeps
     /// background audio; `teardown` (the viewer closing) releases it.
     func stop() {
+        wantsPlayback = false
         ticker?.cancel()
         ticker = nil
         // A retry armed just before the swipe used to start this video again, with sound,
@@ -194,7 +204,7 @@ final class VideoPlayback: ObservableObject {
         clearNowPlaying()
         if backgroundSession {
             backgroundSession = false
-            BackgroundAudio.deactivate()
+            BackgroundAudio.deactivate(sessionToken)
         }
     }
 
@@ -391,27 +401,33 @@ enum BackgroundAudio {
     /// when background playback is off or could not start (the reader closed
     /// the route picker, no Bluetooth output): the video then plays as before,
     /// in the foreground only.
-    static func activate(then: @escaping @MainActor (Bool) -> Void) {
+    static func activate(then: @escaping @MainActor (Bool, Int) -> Void) {
         let session = AVAudioSession.sharedInstance()
+        newest += 1
+        let token = newest
         guard UserDefaults.standard.bool(forKey: PerchSettings.backgroundVideo) else {
-            then(false)
+            then(false, token)
             return
         }
         do {
             try session.setCategory(.playback, mode: .default, policy: .longFormAudio, options: [])
         } catch {
-            then(false)
+            then(false, token)
             return
         }
         session.activate(options: []) { ok, _ in
             Task { @MainActor in
                 if !ok { try? session.setCategory(.soloAmbient) }
-                then(ok)
+                then(ok, token)
             }
         }
     }
 
-    static func deactivate() {
+    private static var newest = 0
+
+    /// Only for the newest activation: an older one was already replaced.
+    static func deactivate(_ token: Int) {
+        guard token == newest else { return }
         let session = AVAudioSession.sharedInstance()
         try? session.setActive(false, options: .notifyOthersOnDeactivation)
         try? session.setCategory(.soloAmbient)

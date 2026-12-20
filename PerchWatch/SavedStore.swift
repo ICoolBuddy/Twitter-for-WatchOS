@@ -14,10 +14,12 @@ final class SavedStore: ObservableObject {
         var tweet: XTweet
         var savedAt: Date
         var avatarFile: String?
-        /// Parallel to `tweet.displayed.media`; "" for videos.
+        /// Parallel to `tweet.displayed.media`; "" for the first video or GIF, which is
+        /// `videoFile`. A second one has its file here.
         var mediaFiles: [String]
         var videoFile: String?
-        /// A still of the video, so the row has a thumbnail with no network.
+        /// A still of the video, so the row has a thumbnail with no network. "" = X no
+        /// longer has it: not asked for again.
         var posterFile: String?
         /// Attachment downloads that already failed: a post whose media is gone
         /// (404/403) stops re-downloading on every launch after a few tries.
@@ -121,7 +123,7 @@ final class SavedStore: ObservableObject {
         resuming = true
         Task {
             defer { resuming = false }
-            for post in pending where isSaved(post.id) { await downloadNow(post) }
+            for post in pending where isSaved(post.id) { await download(post).value }
         }
     }
 
@@ -140,8 +142,32 @@ final class SavedStore: ObservableObject {
         if post.avatarFile == nil, post.tweet.displayed.author.avatarURL != nil { return true }
         if post.mediaFiles.count != media.count { return true }
         for (i, m) in media.enumerated() where m.type == .photo && post.mediaFiles[i].isEmpty { return true }
-        if media.contains(where: { $0.type != .photo }), post.videoFile == nil { return true }
+        for (i, m) in media.enumerated() where m.type != .photo {
+            if videoName(post, index: i) == nil { return true }
+        }
         return false
+    }
+
+    /// The video or GIF of one attachment: the first has its own field, a further one is in
+    /// `mediaFiles`.
+    private func videoName(_ post: SavedPost, index: Int) -> String? {
+        let media = post.tweet.displayed.media
+        let name = index == media.firstIndex(where: { $0.type != .photo }) ? post.videoFile : photoFile(post, index: index)
+        return name?.isEmpty == false ? name : nil
+    }
+
+    /// Its still. A further video's is optional, so it is only a file name.
+    private func posterName(_ post: SavedPost, index: Int) -> String? {
+        let media = post.tweet.displayed.media
+        let name = index == media.firstIndex(where: { $0.type != .photo }) ? post.posterFile : Self.poster(post.id, index)
+        return name?.isEmpty == false ? name : nil
+    }
+    private static func poster(_ id: String, _ index: Int) -> String { "poster-\(id)-\(index).jpg" }
+
+    /// Every file a post may have in the folder.
+    private func fileNames(_ post: SavedPost) -> [String] {
+        ([post.avatarFile, post.videoFile, post.posterFile].compactMap { $0 } + post.mediaFiles
+            + post.tweet.displayed.media.indices.map { Self.poster(post.id, $0) }).filter { !$0.isEmpty }
     }
 
     // MARK: Queries
@@ -165,9 +191,9 @@ final class SavedStore: ObservableObject {
         if media[index].type == .photo {
             return fileURL(photoFile(post, index: index)).map { SavedCopy(file: $0) }
         }
-        // One video file per post: it belongs to the first attachment that is not a photo.
-        guard index == media.firstIndex(where: { $0.type != .photo }) else { return nil }
-        return fileURL(post.videoFile).map { SavedCopy(file: $0, poster: fileURL(post.posterFile)) }
+        return fileURL(videoName(post, index: index)).map {
+            SavedCopy(file: $0, poster: fileURL(posterName(post, index: index)))
+        }
     }
 
     func savedCopies(tweetID: String) -> [SavedCopy?] {
@@ -190,11 +216,17 @@ final class SavedStore: ObservableObject {
         if media.indices.contains(index), media[index].type != .photo {
             // A video has no photo at its index: its saved still is the thumbnail,
             // so the row looks like a feed row even with no connection.
-            guard let poster = post.posterFile else { return nil }
-            return directory.appendingPathComponent(poster)
+            guard let poster = posterName(post, index: index) else { return nil }
+            // Only a second video in one post (rare) has to be looked for on disk.
+            return poster == post.posterFile ? directory.appendingPathComponent(poster) : fileURL(poster)
         }
         guard let name = photoFile(post, index: index) else { return nil }
         return directory.appendingPathComponent(name)
+    }
+
+    /// The posts whose pictures come from here, so the same ones are not downloaded again.
+    func withLocalPictures(_ items: [TimelineItem]) -> Set<String> {
+        Set(items.flatMap(\.tweets).map(\.displayed.id).filter { localPhoto(tweetID: $0, index: 0) != nil })
     }
 
     func photoFile(_ post: SavedPost, index: Int) -> String? {
@@ -216,8 +248,10 @@ final class SavedStore: ObservableObject {
     func remove(_ id: String) {
         guard let i = items.firstIndex(where: { $0.id == id }) else { return }
         let post = items.remove(at: i)
+        // Its download stops too: the link is shared with the feed.
+        downloads.removeValue(forKey: id)?.task.cancel()
         saving.remove(id)
-        for name in ([post.avatarFile, post.videoFile, post.posterFile].compactMap { $0 } + post.mediaFiles) where !name.isEmpty {
+        for name in fileNames(post) {
             try? FileManager.default.removeItem(at: directory.appendingPathComponent(name))
         }
         if items.isEmpty { loadedCount = 0 }
@@ -229,7 +263,28 @@ final class SavedStore: ObservableObject {
         // Text is available offline right away; attachments follow.
         items.insert(initial, at: 0)
         persist()
-        Task { await downloadNow(initial) }
+        download(initial)
+    }
+
+    /// One download per post, which `remove` can stop. The number tells a post that was
+    /// removed and saved again from its first, cancelled download.
+    private var downloads: [String: (run: Int, task: Task<Void, Never>)] = [:]
+    private var lastRun = 0
+
+    @discardableResult
+    private func download(_ post: SavedPost) -> Task<Void, Never> {
+        if let running = downloads[post.id] { return running.task }
+        lastRun += 1
+        let run = lastRun
+        saving.insert(post.id)
+        let task = Task {
+            await downloadNow(post)
+            guard downloads[post.id]?.run == run else { return }
+            downloads[post.id] = nil
+            saving.remove(post.id)
+        }
+        downloads[post.id] = (run, task)
+        return task
     }
 
     /// Fetches whatever attachments `post` is still missing (files already on disk are
@@ -237,10 +292,6 @@ final class SavedStore: ObservableObject {
     private func downloadNow(_ post: SavedPost) async {
         let tweet = post.tweet
         let t = tweet.displayed
-        guard !saving.contains(tweet.id) else { return }
-        saving.insert(tweet.id)
-        defer { saving.remove(tweet.id) }
-
         var working = post
         var problem: SaveError?
         var written: [String] = []
@@ -263,10 +314,28 @@ final class SavedStore: ObservableObject {
            let name = await get(avatar, "avatar-\(tweet.id).jpg") {
             working.avatarFile = name
         }
+        /// Nice to have: never a reason to call the post incomplete.
+        func still(_ url: URL, _ name: String) async -> String? {
+            do {
+                let n = try await fetch(url, as: name)
+                written.append(n)
+                return n
+            } catch SaveError.http(let code) where code == 404 || code == 403 {
+                return ""
+            } catch { return nil }
+        }
         var files: [String] = []
+        let firstVideo = t.media.firstIndex { $0.type != .photo }
         for (index, media) in t.media.enumerated() {
+            if Task.isCancelled { break }
             if media.type == .photo {
                 files.append(await get(media.fullURL, "img-\(tweet.id)-\(index).jpg") ?? "")
+            } else if index != firstVideo {
+                let url = media.lowestBitrateMP4 ?? media.playbackURL(maxBitrate: 0)
+                var name: String?
+                if let url { name = await get(url, "video-\(tweet.id)-\(index).mp4", maxBytes: Limit.videoBytes) }
+                files.append(name ?? "")
+                if name != nil { _ = await still(media.feedURL, Self.poster(tweet.id, index)) }
             } else {
                 files.append("")
                 if working.videoFile == nil,
@@ -277,9 +346,8 @@ final class SavedStore: ObservableObject {
                 // A still for the row. Generating one from the file is not possible on
                 // watchOS (AVAssetImageGenerator is unavailable), so save X's own
                 // thumbnail JPEG: it is the same image the feed shows.
-                if working.posterFile == nil,
-                   let poster = await get(media.feedURL, "poster-\(tweet.id).jpg") {
-                    working.posterFile = poster
+                if working.posterFile == nil {
+                    working.posterFile = await still(media.feedURL, "poster-\(tweet.id).jpg")
                 }
             }
         }
@@ -289,6 +357,8 @@ final class SavedStore: ObservableObject {
             for name in written { try? FileManager.default.removeItem(at: directory.appendingPathComponent(name)) }
             return
         }
+        // Removed and saved again: the new download finds these files and goes on.
+        guard !Task.isCancelled else { return }
         if isIncomplete(working) {
             if let problem {
                 working.failedAttempts = (working.failedAttempts ?? 0) + 1
@@ -347,7 +417,8 @@ final class SavedStore: ObservableObject {
         }
         let size = ((try? FileManager.default.attributesOfItem(atPath: temporary.path))?[.size] as? NSNumber)?.int64Value ?? 0
         if let maxBytes, size > maxBytes { throw SaveError.tooBig }
-        if size + usedBytes() > Limit.totalBytes { throw SaveError.noRoom }
+        if size + (await usage()).total > Limit.totalBytes { throw SaveError.noRoom }
+        try Task.checkCancellation()
         try? FileManager.default.removeItem(at: destination)
         try FileManager.default.moveItem(at: temporary, to: destination)
         return name
@@ -360,8 +431,7 @@ final class SavedStore: ObservableObject {
     /// Bytes in total and per post, read off the main thread.
     func usage() async -> (total: Int64, perPost: [String: Int64]) {
         let files = items.map { post in
-            (post.id, ([post.avatarFile, post.videoFile, post.posterFile].compactMap { $0 } + post.mediaFiles)
-                .filter { !$0.isEmpty })
+            (post.id, fileNames(post))
         }
         let directory = self.directory
         return await withCheckedContinuation { continuation in
@@ -389,15 +459,7 @@ final class SavedStore: ObservableObject {
         post.failedAttempts = nil
         post.problem = nil
         update(post)
-        Task { await downloadNow(post) }
-    }
-
-    /// Bytes currently stored in `PerchSaved`.
-    func usedBytes() -> Int64 {
-        let files = (try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: [.fileSizeKey])) ?? []
-        return files.reduce(0) { total, url in
-            total + Int64((try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0)
-        }
+        download(post)
     }
 
     // MARK: Index

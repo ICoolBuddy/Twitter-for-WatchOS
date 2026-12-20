@@ -236,7 +236,9 @@ struct SavedDetailView: View {
 
     private func open(_ tweet: XTweet, at index: Int) {
         guard !SwipeGuard.isActive else { return }
-        viewer = MediaTarget(media: tweet.media, startIndex: index, title: tweet.author.name,
-                             caption: tweet.text, saved: store.savedCopies(tweetID: id))
+        let target = MediaTarget(media: tweet.media, startIndex: index, title: tweet.author.name,
+                                 caption: tweet.text, saved: store.savedCopies(tweetID: id))
+        // As everywhere else: photos over the page, so swiping down shows it again.
+        if target.hasVideo { viewer = target } else { MediaPresenter.shared.show(target) }
     }
 }

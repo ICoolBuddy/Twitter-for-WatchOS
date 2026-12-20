@@ -180,7 +180,8 @@ struct NotificationRow: View {
                 if !t.media.isEmpty, let onMedia {
                     Button {
                         onMedia(MediaTarget(media: t.media, startIndex: 0,
-                                            title: t.author.name, caption: t.text))
+                                            title: t.author.name, caption: t.text,
+                                            saved: SavedStore.shared.savedCopies(tweetID: t.id)))
                     } label: {
                         if photosRaw == PhotoStyle.hidden.rawValue {
                             HiddenMediaLabel(media: t.media[0])
@@ -188,7 +189,8 @@ struct NotificationRow: View {
                                 .frame(maxWidth: .infinity, minHeight: 38, alignment: .leading)
                                 .contentShape(Rectangle())
                         } else {
-                            MediaThumb(media: t.media[0], extraCount: t.media.count - 1, maxHeight: ImageLoader.notificationMediaHeight)
+                            MediaThumb(media: t.media[0], extraCount: t.media.count - 1, maxHeight: ImageLoader.notificationMediaHeight,
+                                       localURL: SavedStore.shared.localPhoto(tweetID: t.id, index: 0))
                                 .frame(maxWidth: .infinity)
                         }
                     }

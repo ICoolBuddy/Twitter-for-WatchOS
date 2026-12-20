@@ -165,13 +165,12 @@ struct MediaViewer: View {
     private func prefetchNeighbours(around index: Int) {
         neighbourPrefetch?.cancel()
         guard media.count > 1 else { return }
-        let urls = [index - 1, index + 1]
+        let pictures: [ImageLoader.Picture] = [index - 1, index + 1]
             .filter { media.indices.contains($0) && media[$0].type == .photo && copy($0) == nil }
             .filter { LinkSpeed.prefersFullPhoto(media[$0]) }
-            .map { media[$0].fullURL }
-        guard !urls.isEmpty else { return }
-        let pixels = media.indices.contains(index) ? LinkSpeed.fullPixels(media[index]) : 1200
-        neighbourPrefetch = ImageLoader.shared.prefetch(urls, maxPixel: pixels)
+            .map { (url: media[$0].fullURL, maxPixel: LinkSpeed.fullPixels(media[$0])) }
+        guard !pictures.isEmpty else { return }
+        neighbourPrefetch = ImageLoader.shared.prefetch(pictures)
     }
 
     /// 0 at rest, 1 after a full-height drag (drives the background fade).
@@ -484,21 +483,21 @@ private struct MediaVideoPage: View {
             if closing { playback.stop() }
         }
         .onAppear {
-            if isActive { playback.start(source, title: title, caption: caption) }
+            if isActive, !closing { playback.start(source, title: title, caption: caption) }
         }
         .onDisappear {
             playback.teardown()
             volumeTask?.cancel()
         }
         .onChange(of: isActive) { _, active in
-            if active {
+            if active, !closing {
                 playback.start(source, title: title, caption: caption)
             } else {
                 playback.stop()
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: AVPlayerItem.didPlayToEndTimeNotification)) { note in
-            guard let item = note.object as? AVPlayerItem,
+            guard isActive, !closing, let item = note.object as? AVPlayerItem,
                   item === playback.player.currentItem else { return }
             // GIFs loop: the player does not pause at the end (`actionAtItemEnd`
             // = .none), so the system controls never pop up between loops.
