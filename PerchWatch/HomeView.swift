@@ -129,8 +129,8 @@ struct HomeView: View {
     }
 
     /// Cached posts on screen but the last refresh failed: say so, instead of an error
-    /// line at the very bottom of the feed nobody sees. (The feed's name is the
-    /// navigation title, see `PagerChrome`: the list starts with the first post.)
+    /// line at the very bottom of the feed nobody sees. (The feed's name is
+    /// only in `FeedNamePill`: the list starts with the first post.)
     @ViewBuilder
     private var offlineNote: some View {
         if !list.isEmpty, list.error != nil, !list.isRefreshing {
