@@ -999,8 +999,8 @@ final class CrownRoutingTests: XCTestCase {
             guard self.swipe(to: "feed.following", right: false) else { return .blocked("no way back") }
             self.settle()
             let after = self.read("feed.following")
-            guard let after, abs(after.y - before) <= 5,
-                  after.raw.range(of: "fires[1-9]", options: .regularExpression) == nil else {
+            // `fires` is one count for both feeds, so only the place can tell.
+            guard let after, abs(after.y - before) <= 5 else {
                 return .blocked("BUG Following moved: \(before) -> \(after?.raw.prefix(200) ?? "-")")
             }
             return .ready("For You refreshed, Following stayed at \(Int(before))")
