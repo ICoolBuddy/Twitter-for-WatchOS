@@ -135,4 +135,17 @@ final class Release1FixTests: XCTestCase {
         monitor.end(id)
         XCTAssertEqual(try XCTUnwrap(monitor.sustainedBytesPerSecond()), 20_000, accuracy: 500)
     }
+
+    func testFileNamesAreNotLinks() {
+        XCTAssertEqual(PostLength.weightedLength(of: "see main.swift"), 14)
+        XCTAssertEqual(PostLength.weightedLength(of: "see example.com"), 27)
+        XCTAssertEqual(PostLength.weightedLength(of: "see https://example.com/a.json"), 27)
+    }
+
+    func testOnlyTheQuotedPostsOwnLinkIsHidden() {
+        XCTAssertTrue(XParser.isStatusLink("https://twitter.com/b/status/200", id: "200"))
+        XCTAssertTrue(XParser.isStatusLink("https://x.com/b/status/200/photo/1", id: "200"))
+        XCTAssertFalse(XParser.isStatusLink("https://x.com/b/status/2001", id: "200"))
+        XCTAssertFalse(XParser.isStatusLink("https://example.com/?u=https://x.com/b/status/200", id: "200"))
+    }
 }

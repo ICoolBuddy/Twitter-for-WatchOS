@@ -271,7 +271,9 @@ struct FeedPostView: View {
                 if !compact, !t.media.isEmpty {
                     mediaBlock
                 }
-                if let q = t.quotedTweet?.value {
+                if let q = t.quotedTweet?.value, q.isTombstone {
+                    QuotedTweetView(tweet: q)          // nothing to open
+                } else if let q = t.quotedTweet?.value {
                     NavigationLink(value: Route.post(IdentifiedRoute(q))) {
                         QuotedTweetView(tweet: q, hidesMedia: linkToPost && photosRaw == PhotoStyle.hidden.rawValue)
                     }

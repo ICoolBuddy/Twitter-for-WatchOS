@@ -187,6 +187,8 @@ public actor LiveXClient: XClient {
         var v: [String: JSON] = ["timeline_type": .string(kind.rawValue), "count": .number(Double(Self.pageSize))]
         if let cursor { v["cursor"] = .string(cursor) }
         let json = try await graphQL(.notificationsTimeline, variables: .object(v))
+        // An answer without a list is not an empty list ("No notifications yet").
+        guard XParser.findInstructions(json["data"]) != nil else { throw XError.decoding("notifications") }
         return XParser.notifications(json)
     }
 
@@ -346,6 +348,8 @@ public actor LiveXClient: XClient {
         let json = try await perform(method: post ? "POST" : "GET", url: url, body: body, contentType: "application/json",
                                      bearer: config.bearer, label: op.rawValue,
                                      isRead: !info.isMutation, graphQL: true)
+        // 200 with a web page or nothing at all (a hotel's login page): not an empty answer.
+        guard !json.isNull else { throw XError.decoding(op.rawValue) }
         let errors = XParser.graphQLErrors(json)
         // X reports a dead session, a rate limit and a moved schema in the *body* while
         // answering 200, so the status line alone cannot tell success from failure.

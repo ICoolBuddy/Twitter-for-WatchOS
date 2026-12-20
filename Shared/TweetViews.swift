@@ -318,13 +318,14 @@ struct QuotedTweetView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
-            HStack(spacing: 3) {
-                Text(tweet.author.name).font(nameFont).lineLimit(1)
-                Text("@" + tweet.author.screenName).font(metaFont).foregroundStyle(.secondary).lineLimit(1)
-            }
             if tweet.isTombstone {
+                // Deleted: there is no author to name ("Unavailable @unavailable").
                 Text(tweet.tombstoneText ?? "").font(textFont).foregroundStyle(.secondary)
             } else {
+                HStack(spacing: 3) {
+                    Text(tweet.author.name).font(nameFont).lineLimit(1)
+                    Text("@" + tweet.author.screenName).font(metaFont).foregroundStyle(.secondary).lineLimit(1)
+                }
                 Text(tweet.text).font(textFont).fontWeight(boldText ? .semibold : nil).lineLimit(4)
                 if let m = tweet.media.first {
                     if hidesMedia {

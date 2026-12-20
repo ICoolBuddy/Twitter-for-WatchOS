@@ -297,7 +297,9 @@ public enum TimelineItem: Codable, Hashable, Sendable, Identifiable {
         case .tweet(let t): return "t-" + t.id
         // The chain head, not the whole chain: X re-sends a conversation with more tweets,
         // and the row must keep its identity so a refresh replaces it instead of adding it twice.
-        case .conversation(let ts): return "c-" + (ts.first?.id ?? "")
+        // The same row as its first post alone: when that post gets a follow-up, the thread
+        // takes its place instead of appearing next to it.
+        case .conversation(let ts): return "t-" + (ts.first?.id ?? "")
         case .user(let u): return "u-" + u.id
         }
     }

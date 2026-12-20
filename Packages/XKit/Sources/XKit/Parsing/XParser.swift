@@ -107,9 +107,19 @@ public enum XParser {
     /// identically for every unavailable post), so without the entry id several
     /// "unavailable" rows collapse into one.
     static func withEntryIdentity(_ item: TimelineItem, entryId: String) -> TimelineItem {
-        guard case .tweet(var t) = item, t.isTombstone, !entryId.isEmpty else { return item }
-        t.id = "tombstone-" + stableHash(t.tombstoneText ?? "") + "-" + stableHash(entryId)
-        return .tweet(t)
+        guard !entryId.isEmpty else { return item }
+        switch item {
+        case .tweet(var t) where t.isTombstone:
+            t.id = "tombstone-" + stableHash(t.tombstoneText ?? "") + "-" + stableHash(entryId)
+            return .tweet(t)
+        case .conversation(var tweets):
+            for i in tweets.indices where tweets[i].isTombstone {
+                tweets[i].id = "tombstone-" + stableHash(tweets[i].tombstoneText ?? "") + "-" + stableHash("\(entryId)-\(i)")
+            }
+            return .conversation(tweets)
+        default:
+            return item
+        }
     }
 
     static func isCursor(_ ic: JSON) -> Bool {
@@ -307,9 +317,10 @@ public enum XParser {
     /// `https://x.com/<user>/status/<id>` (or twitter.com, with query/suffix).
     static func isStatusLink(_ url: String, id: String?) -> Bool {
         guard let id, !id.isEmpty else { return false }
-        let lower = url.lowercased()
-        guard lower.contains("twitter.com/") || lower.contains("x.com/") else { return false }
-        return lower.contains("/status/" + id)
+        // The address itself, not one that merely mentions it ("example.com/?u=https://x.com/…").
+        guard let parts = URLComponents(string: url.contains("://") ? url : "https://" + url), let host = parts.host?.lowercased() else { return false }
+        guard ["x.com", "twitter.com"].contains(where: { host == $0 || host.hasSuffix("." + $0) }) else { return false }
+        return parts.path.lowercased().hasSuffix("/status/" + id) || parts.path.contains("/status/" + id + "/")
     }
 
     static func media(_ m: JSON) -> XMedia? {
@@ -330,6 +341,8 @@ public enum XParser {
 
     public static func user(_ raw: JSON) -> XUser? {
         var r = raw
+        // The same wrapper posts have, around an account with limited visibility.
+        if r["__typename"].string == "UserWithVisibilityResults", !r["user"].isNull { r = r["user"] }
         if r["__typename"].string == "UserUnavailable" { return nil }
         if r["rest_id"].isNull, !r["result"].isNull { r = r["result"] }
 
@@ -365,7 +378,7 @@ public enum XParser {
         let verifiedType = r["verification"]["verified_type"].string
         let verified = (r["is_blue_verified"].bool ?? false) || (v("verified").bool ?? false)
             || (r["verification"]["verified"].bool ?? false)
-            || (verifiedType != nil && verifiedType != "none")
+            || (verifiedType != nil && verifiedType?.lowercased() != "none")
         var bio = v("description").string ?? ""
         var bioURLs = r["profile_bio"]["entities"]["urls"].array
         if bioURLs.isEmpty { bioURLs = v("entities")["description"]["urls"].array }

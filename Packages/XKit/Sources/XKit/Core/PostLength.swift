@@ -84,6 +84,15 @@ public enum PostLength {
         return weighted
     }
 
+    /// "main.swift" and "package.json" look like bare domains but end in no real one: X
+    /// counts their letters. (Not listed: .py, .md, .rs and others that are countries.)
+    private static let fileEndings: Set<String> = ["json", "js", "jsx", "tsx", "swift", "txt", "html", "css", "jpg", "jpeg",
+                                                   "png", "gif", "pdf", "cpp", "java", "yml", "yaml", "xml", "csv", "exe", "apk", "ipa"]
+    private static func isFileName(_ match: String) -> Bool {
+        guard !match.contains("/"), let ending = match.split(separator: ".").last else { return false }
+        return fileEndings.contains(ending.lowercased())
+    }
+
     /// Start (UTF-16 offset) to length of every non-overlapping match. URLs win over
     /// an emoji at the same offset, as in twitter-text's `parseTweet`.
     private static func entityLengths(in text: String, regex: NSRegularExpression?,
@@ -95,7 +104,7 @@ public enum PostLength {
         for match in regex.matches(in: text, range: whole) {
             let raw = ns.substring(with: match.range)
             let kept = trailing(raw)
-            guard !kept.isEmpty else { continue }
+            guard !kept.isEmpty, !isFileName(kept) else { continue }
             out[match.range.location] = (kept as NSString).length
         }
         return out

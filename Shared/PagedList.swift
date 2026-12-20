@@ -518,7 +518,7 @@ extension TimelineItem {
             let shown = t.displayed
             return shown.text.isEmpty && shown.media.isEmpty && shown.quotedTweet == nil
         case .conversation(let tweets):
-            return tweets.allSatisfy { $0.text.isEmpty && $0.media.isEmpty }
+            return tweets.allSatisfy { $0.text.isEmpty && $0.media.isEmpty && $0.quotedTweet == nil }
         case .user:
             return false
         }
