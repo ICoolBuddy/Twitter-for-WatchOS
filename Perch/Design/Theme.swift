@@ -4,6 +4,7 @@ import SwiftUI
 /// beak. System text styles and system backgrounds everywhere else, so Dynamic Type,
 /// light/dark and Increase Contrast work without special cases.
 enum Theme {
+    /// The icon's sky blue on black, a deeper one on white: sky blue text there is 2.9:1.
     static let accent = Color.accentColor
     static let skyTop = Color(red: 0.114, green: 0.608, blue: 0.941)
     static let skyBottom = Color(red: 0.035, green: 0.227, blue: 0.561)

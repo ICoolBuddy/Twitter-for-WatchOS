@@ -146,6 +146,7 @@ private struct HomeFeedPage: View {
                     .frame(minHeight: 44)
             }
             .buttonStyle(.borderedProminent)
+            .tint(Theme.action)
             .padding(.top, 8)
             .accessibilityLabel("New posts")
         }

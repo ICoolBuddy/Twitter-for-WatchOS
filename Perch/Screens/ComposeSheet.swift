@@ -75,7 +75,7 @@ struct ComposeSheet: View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 8) {
                 Avatar(user: post.author, size: 28)
-                AuthorLine(user: post.author, date: post.createdAt)
+                AuthorLine(user: post.author, date: post.createdAt, stacked: typeSize.isAccessibilitySize)
             }
             if post.isTombstone {
                 Text(post.tombstoneText ?? "This post isn't available.")
@@ -126,7 +126,9 @@ struct ComposeSheet: View {
             if sending {
                 ProgressView().accessibilityLabel("Sending")
             } else {
+                // The system's disabled label is black on dark grey in dark mode.
                 Text(sendTitle).fontWeight(.bold)
+                    .foregroundStyle(canSend ? Color.white : Color.secondary)
             }
         }
         .buttonStyle(.borderedProminent)

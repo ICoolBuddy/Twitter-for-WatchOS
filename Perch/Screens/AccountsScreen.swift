@@ -62,6 +62,7 @@ struct AccountsScreen: View {
                     .foregroundStyle(.secondary)
                 Button("Log in again") { router.sheet = .login }
                     .buttonStyle(.borderedProminent)
+                    .tint(Theme.action)
             }
             .padding(.vertical, 4)
         }
