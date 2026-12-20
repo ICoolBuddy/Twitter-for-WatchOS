@@ -321,19 +321,10 @@ struct PagerChrome<Content: View>: View {
     @ObservedObject var control: PagerControl
     @ViewBuilder var content: Content
 
-    private var title: String {
-        switch control.page {
-        case 1: return "For You"
-        case 2: return "Following"
-        default: return ""
-        }
-    }
-
     var body: some View {
         content
-            // Under the clock, like every pushed screen's title. The menu has none: it is
-            // recognisable by its content.
-            .navigationTitle(title)
+            // No title on the feeds or the menu (owner, 2026-12-20: the feed stays clear);
+            // `FeedNamePill` says which feed this is on arrival.
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     // No button style, font, frame or background: watchOS then draws the
@@ -439,7 +430,7 @@ private struct FeedNamePill: View {
                     .id(shown)
                     .transition(reduceMotion ? .opacity
                                 : .scale(scale: 0.85, anchor: .top).combined(with: .opacity))
-                    // The navigation title already tells VoiceOver.
+                    // Gone in a second: announced instead (below).
                     .accessibilityHidden(true)
             }
         }
@@ -450,6 +441,7 @@ private struct FeedNamePill: View {
                 return
             }
             withAnimation(.spring(response: 0.32, dampingFraction: 0.86)) { shown = page }
+            AccessibilityNotification.Announcement(page == 2 ? "Following" : "For You").post()
             hideTask = Task {
                 try? await Task.sleep(for: .milliseconds(1200))
                 guard !Task.isCancelled else { return }
