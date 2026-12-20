@@ -97,6 +97,8 @@ struct NotificationsScreen: View {
             return (page.notifications, page.bottomCursor, page.topCursor)
         }
         list.onFirstPage = { items, top in
+            // New rows may be unread: the previous page being read says nothing about them.
+            markedRead = false
             // Only the All timeline may mark anything seen: its cursor belongs to the
             // notifications timeline. A Mentions cursor sent to `last_seen_cursor`
             // marked the other timeline read and zeroed the badge on X.

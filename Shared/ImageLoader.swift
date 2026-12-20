@@ -218,6 +218,11 @@ final class ImageLoader: @unchecked Sendable {
         }
     }
 
+    #if !os(watchOS)
+    /// "Clear image cache" in the iPhone's settings.
+    func purge() { cache.removeAllObjects() }
+    #endif
+
     private func key(_ url: URL, _ px: Int) -> NSString { "\(px)|\(url.absoluteString)" as NSString }
 
     /// Cheap synchronous check used by prefetch to avoid downloading bytes that are

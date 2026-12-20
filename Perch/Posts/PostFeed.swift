@@ -101,8 +101,8 @@ struct PersonRow: View {
     }
 }
 
-struct PostFeedFooter: View {
-    @ObservedObject var list: PagedList<TimelineItem>
+struct PostFeedFooter<Item: Identifiable & Hashable>: View {
+    @ObservedObject var list: PagedList<Item>
 
     var body: some View {
         if list.phase == .paging {
