@@ -70,6 +70,8 @@ struct LoginWebView: UIViewRepresentable {
         private var poll: Timer?
         private var candidateCookie: String?
         private var candidateSince: Date?
+        /// Google was tapped: what the status says about it stays until another page opens.
+        private var explainsGoogle = false
 
         init(_ parent: LoginWebView) { self.parent = parent }
 
@@ -121,10 +123,13 @@ struct LoginWebView: UIViewRepresentable {
                      decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
             let host = navigationAction.request.url?.host?.lowercased() ?? ""
             if host == "accounts.google.com" || host.hasSuffix(".accounts.google.com") {
+                explainsGoogle = true
                 parent.status = "Google sign-in isn't available in this app. Use your X email and password instead."
                 decisionHandler(.cancel)
                 return
             }
+            // Not for the page's own frames, which load things all the time.
+            if navigationAction.targetFrame?.isMainFrame == true { explainsGoogle = false }
             decisionHandler(.allow)
         }
 
@@ -155,7 +160,7 @@ struct LoginWebView: UIViewRepresentable {
             guard let auth = value("auth_token"), let ct0 = value("ct0") else {
                 candidateCookie = nil
                 candidateSince = nil
-                parent.status = "Log in as you always do. This page closes by itself."
+                if !explainsGoogle { parent.status = "Log in as you always do. This page closes by itself." }
                 return
             }
             let creds = XCredentials(authToken: auth, ct0: ct0, twid: value("twid"))
@@ -225,10 +230,12 @@ struct LoginSheet: View {
 
     private var statusLine: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text(status)
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-                .frame(maxWidth: .infinity, alignment: .leading)
+            if !status.isEmpty {
+                Text(status)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
             if let problem {
                 Text(problem)
                     .font(.footnote)
@@ -253,7 +260,7 @@ struct LoginSheet: View {
             verifying = false
             if let message {
                 problem = message
-                status = "Not logged in yet."
+                status = ""
             } else {
                 toasts.show("Logged in")
                 dismiss()
@@ -368,8 +375,10 @@ extension AppModel.LoginOutcome {
         switch self {
         case .verified: return nil
         case .rejected: return "X didn't accept that login. Please try again."
-        case .unverified:
-            return "Saved, but X couldn't confirm the session yet. Check your connection, then try again."
+        case .unverified(.network):
+            return "Your account is saved, but X couldn't be reached to check it. Check your connection, then try again."
+        case .unverified(let error):
+            return "Your account is saved, but not checked yet. " + FriendlyError(error).message
         }
     }
 }

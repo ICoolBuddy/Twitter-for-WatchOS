@@ -55,11 +55,12 @@ struct SavedView: View {
                         .padding(.horizontal, 12)
                         .frame(minHeight: 32)
                         .glassPlatter(Capsule())
-                        .contentShape(Capsule())
+                        .tallTarget(6)
                     }
                     .buttonStyle(.swipeSafe)
                     .padding(.bottom, 4)
-                    .accessibilityLabel("Storage used: \(size(used)) of \(size(store.budgetBytes))")
+                    .accessibilityLabel(largestFirst ? "Sorted by largest" : "Sorted by newest")
+                    .accessibilityValue("\(size(used)) of \(size(store.budgetBytes)) used")
                     .accessibilityHint(largestFirst ? "Sorts by newest" : "Sorts by largest")
                 }
 

@@ -311,7 +311,7 @@ private struct AccountSettings: View {
         List {
             Section {
                 Button(action: SwipeGuard.run { sync.syncNow() }) {
-                    Label("Sync with iPhone", systemImage: "arrow.triangle.2.circlepath")
+                    Label("Sync from iPhone", systemImage: "arrow.triangle.2.circlepath")
                 }
                 // Only when it is near: past that date the app simply stops launching.
                 if let signature = ProvisioningInfo.reminder() {
@@ -328,7 +328,7 @@ private struct AccountSettings: View {
                         Label("Log out", systemImage: "rectangle.portrait.and.arrow.right")
                     }
                 } footer: {
-                    Text("Add or switch accounts in Perch on your iPhone.")
+                    Text("Add or remove accounts in Perch on your iPhone.")
                 }
             }
         }

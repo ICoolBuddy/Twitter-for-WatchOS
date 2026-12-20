@@ -381,7 +381,7 @@ struct FeedPostView: View {
                     .padding(.horizontal, 12)
                     .padding(.vertical, 7)
                     .glassPlatter(Capsule())
-                    .contentShape(Capsule())
+                    .tallTarget()
             }
             .buttonStyle(.swipeSafe)
         } else if style == .small, let m = media.first {
@@ -507,7 +507,7 @@ struct FeedPostView: View {
             .padding(.horizontal, 12)
             .padding(.vertical, 6)
             .glassPlatter(Capsule())
-            .contentShape(Capsule())
+            .tallTarget()
         }
         .buttonStyle(.swipeSafe)
         .frame(maxWidth: .infinity)

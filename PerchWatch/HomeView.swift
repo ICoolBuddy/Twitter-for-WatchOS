@@ -128,33 +128,11 @@ struct HomeView: View {
     /// only in `FeedNamePill`: the list starts with the first post.)
     @ViewBuilder
     private var offlineNote: some View {
-        if !list.isEmpty, list.error != nil, !list.isRefreshing {
-            Label(offlineText, systemImage: offlineSymbol)
-                .font(.system(size: 10))
-                .foregroundStyle(.orange)
-                .lineLimit(1)
-                .frame(maxWidth: .infinity)
+        if !list.isEmpty, let error = list.error, !list.isRefreshing {
+            StaleListNote(error: error, updated: list.lastUpdated)
                 .padding(.top, 2)
                 .padding(.bottom, 6)
         }
-    }
-
-    private var offlineText: String {
-        guard let e = list.error else { return "Offline · cached posts" }
-        // Only a real network failure is "offline". A rate limit, an expired session or
-        // a schema change used to be shown with a wifi-slash icon and the word
-        // "Offline", which sent the reader looking at their connection for nothing.
-        if case .network = e {
-            guard let d = list.lastUpdated else { return "Offline · cached posts" }
-            return "Offline · updated \(RelativeTime.ago(d))"
-        }
-        return e.localizedDescription
-    }
-
-    private var offlineSymbol: String {
-        guard let e = list.error else { return "wifi.slash" }
-        if case .network = e { return "wifi.slash" }
-        return "exclamationmark.triangle"
     }
 
     @ViewBuilder

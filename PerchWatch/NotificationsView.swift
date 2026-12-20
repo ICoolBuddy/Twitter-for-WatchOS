@@ -19,13 +19,8 @@ struct NotificationsView: View {
             LazyVStack(alignment: .leading, spacing: 0) {
                 kindPicker
                 // The last page stays readable with no connection; say how old it is.
-                if !list.isEmpty, list.error != nil, !list.isRefreshing {
-                    Label(list.lastUpdated.map { "Offline · updated \(RelativeTime.ago($0))" } ?? "Couldn't update",
-                          systemImage: "wifi.slash")
-                        .font(.system(size: 11))
-                        .foregroundStyle(.orange)
-                        .frame(maxWidth: .infinity)
-                        .padding(.bottom, 4)
+                if !list.isEmpty, let error = list.error, !list.isRefreshing {
+                    StaleListNote(error: error, updated: list.lastUpdated).padding(.bottom, 4)
                 }
                 PagedListStatus(list: list, emptyText: kind == .all ? "No notifications yet" : "No mentions yet")
 

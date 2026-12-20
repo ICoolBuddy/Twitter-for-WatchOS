@@ -26,7 +26,7 @@ final class WatchSync: NSObject, ObservableObject, SyncChannel {
         case .waiting: return "Waiting for iPhone"
         case .unavailable(let why): return why
         case .requested(let reachable):
-            return reachable ? "Asked your iPhone…" : "iPhone not reachable — open Perch on iPhone"
+            return reachable ? "Asked your iPhone…" : "Open Perch on your iPhone, then try again."
         case .received(let d, let command):
             return (command == .logout ? "Logged out from iPhone " : "Synced from iPhone ")
                 + RelativeTime.ago(d)

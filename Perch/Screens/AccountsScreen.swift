@@ -95,7 +95,7 @@ struct AccountsScreen: View {
                             titleVisibility: .visible, presenting: removing) { account in
             Button("Remove", role: .destructive) { Task { await app.removeAccount(account.id) } }
         } message: { account in
-            Text("\(account.user.map { "@" + $0.screenName } ?? "It") goes from this iPhone and your Watch. On x.com nothing changes.")
+            Text("\(account.user.map { "@" + $0.screenName } ?? "It") is removed from this iPhone and your Watch. On x.com nothing changes.")
         }
     }
 

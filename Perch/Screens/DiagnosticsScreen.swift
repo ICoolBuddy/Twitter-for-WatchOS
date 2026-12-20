@@ -234,7 +234,7 @@ struct DiagnosticsScreen: View {
             LabeledContent("Version", value: InstallInfo.version)
             LabeledContent("Bundle", value: Bundle.main.bundleIdentifier ?? "Unknown")
             LabeledContent("App signature") {
-                Text(ProvisioningInfo.reminder() ?? "None")
+                Text(ProvisioningInfo.reminder() ?? (ProvisioningInfo.current.daysLeft == nil ? "None" : "Valid"))
                     .foregroundStyle(InstallInfo.expiryIsUrgent ? Color.orange : Color.secondary)
             }
             if let expires = InstallInfo.expiresAtText {

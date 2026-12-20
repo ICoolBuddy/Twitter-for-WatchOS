@@ -435,6 +435,7 @@ struct PostActionRow: View {
                         .padding(.horizontal, 12)
                         .padding(.vertical, 6)
                         .glassPlatter(Capsule())
+                        .tallTarget()
                         .frame(maxWidth: .infinity)
                         .contentShape(Rectangle())
                 }
@@ -454,6 +455,7 @@ struct PostActionRow: View {
                             .padding(.horizontal, 10)
                             .padding(.vertical, 6)
                             .glassPlatter(Capsule())
+                            .tallTarget()
                     }
                     .buttonStyle(.swipeSafe)
                 }
@@ -490,6 +492,7 @@ struct PostActionRow: View {
         .buttonStyle(.swipeSafe)
         .disabled(sendingReply)
         .accessibilityLabel("Reply")
+        .accessibilityValue(shownReplyCount > 0 ? "\(shownReplyCount)" : "")
         #else
         // TextFieldLink is watchOS-only and the iPhone has no reply composer: show the
         // count, not a button that does nothing.
@@ -768,6 +771,35 @@ struct PagingFooter<Item: Identifiable & Hashable>: View {
             .frame(maxWidth: .infinity)
             .padding(.vertical, 14)
             .accessibilityElement(children: .combine)
+        }
+    }
+}
+
+/// The one line above a list that shows older content because refreshing it failed.
+struct StaleListNote: View {
+    let error: XError
+    let updated: Date?
+
+    var body: some View {
+        Label(text, systemImage: isOffline ? "wifi.slash" : "exclamationmark.triangle")
+            .font(.system(size: 11))
+            .foregroundStyle(.orange)
+            .lineLimit(2)
+            .multilineTextAlignment(.center)
+            .frame(maxWidth: .infinity)
+    }
+
+    private var isOffline: Bool { if case .network = error { return true } else { return false } }
+
+    /// Only a missing connection is "offline": anything else sent the reader to their
+    /// Wi-Fi for nothing. Short, and without the "below" of the full-screen errors.
+    private var text: String {
+        if isOffline { return updated.map { "Offline · updated \(RelativeTime.ago($0))" } ?? "Offline · older posts" }
+        switch error.recovery {
+        case .relogin: return "X signed you out. Open Perch on your iPhone."
+        case .wait: return "X wants a break. Try again in a few minutes."
+        case .refreshEndpoints, .refreshMaterial: return "X changed something. Open Perch on your iPhone."
+        default: return "Couldn't update. Try again in a moment."
         }
     }
 }

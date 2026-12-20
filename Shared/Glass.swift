@@ -38,9 +38,8 @@ extension View {
             .padding(.horizontal, 12)
             .padding(.vertical, 6)
             .glassPlatter(Capsule(), tint: selected ? AccentChoice.current.color : nil)
-            // The capsule stays small; the finger gets more (HIG: 28 pt at least).
             .frame(minHeight: 36)
-            .contentShape(Rectangle())
+            .tallTarget(4)
     }
 }
 
@@ -63,4 +62,12 @@ struct ScreenTitle: ViewModifier {
 
 extension View {
     func screenTitle(_ title: String) -> some View { modifier(ScreenTitle(title: title)) }
+}
+
+extension View {
+    /// A small capsule that is easy to hit: the finger gets `extra` points above and below
+    /// it, the layout stays as it was.
+    func tallTarget(_ extra: CGFloat = 8) -> some View {
+        padding(.vertical, extra).contentShape(Rectangle()).padding(.vertical, -extra)
+    }
 }
