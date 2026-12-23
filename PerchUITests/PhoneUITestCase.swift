@@ -89,7 +89,11 @@ class PhoneUITestCase: XCTestCase {
         do {
             try app.performAccessibilityAudit(for: .all) { issue in
                 // Name the element, or a failure says only "Contrast failed".
-                print("AUDIT \(label) | \(issue.compactDescription) | \(issue.element?.label ?? "-") | \(issue.element?.identifier ?? "-")")
+                if let e = issue.element {
+                    print("AUDIT \(label) | \(issue.compactDescription) | \(e.label) | \(e.identifier) | \(e.elementType.rawValue) \(e.frame)")
+                } else {
+                    print("AUDIT \(label) | \(issue.compactDescription) | no element")
+                }
                 // Printed above; these two are the system's own list rows and grey.
                 return ["Contrast nearly passed", "Dynamic Type font sizes are partially unsupported"]
                     .contains(issue.compactDescription)

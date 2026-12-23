@@ -69,10 +69,11 @@ struct SavedPage: View {
                 } label: {
                     Image(systemName: "ellipsis")
                         .foregroundStyle(.secondary)
-                        .frame(width: 44, height: 44)
+                        .frame(width: 48, height: 48)
                         .contentShape(Rectangle())
                 }
                 .accessibilityLabel("More")
+                .accessibilityIdentifier("saved-more-\(post.id)")
             }
             if !tweet.text.isEmpty {
                 Text(tweet.text).fixedSize(horizontal: false, vertical: true)
@@ -139,6 +140,7 @@ struct SavedPage: View {
         .disabled(here == nil)
         .accessibilityLabel(Self.name(media))
         .accessibilityValue(here != nil ? "" : (file == nil ? "Not saved" : "Coming from your Watch"))
+        .accessibilityIdentifier("saved-tile-\(post.id)-\(index)")
     }
 
     private static func name(_ media: XMedia) -> String {

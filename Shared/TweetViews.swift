@@ -116,10 +116,10 @@ struct TweetHeader: View {
                 Avatar(user: tweet.author, size: avatarSize)
             }
             VStack(alignment: .leading, spacing: 1) {
-                HStack(spacing: 3) {
+                HStack(alignment: nameAlignment, spacing: 3) {
                     Text(tweet.author.name)
                         .font(headerNameFont)
-                        .lineLimit(1)
+                        .lineLimit(nameLineLimit)
                     if tweet.author.isVerified {
                         Image(systemName: "checkmark.seal.fill")
                             .font(.system(size: 12))
@@ -127,8 +127,8 @@ struct TweetHeader: View {
                             .accessibilityLabel("Verified")
                     }
                 }
-                HStack(spacing: 3) {
-                    Text("@" + tweet.author.screenName).lineLimit(1).truncationMode(.tail)
+                HStack(alignment: nameAlignment, spacing: 3) {
+                    Text("@" + tweet.author.screenName).lineLimit(nameLineLimit)
                     if let d = tweet.createdAt {
                         RelativeTimeText(date: d, prefix: "· ")
                             .lineLimit(1)
@@ -141,6 +141,24 @@ struct TweetHeader: View {
             }
             Spacer(minLength: 0)
         }
+    }
+
+    /// The Watch feed keeps a name and handle on one line. The iPhone page lets them
+    /// wrap, so a long one is not cut off (the accessibility audit flags clipped text).
+    private var nameLineLimit: Int? {
+        #if os(watchOS)
+        return 1
+        #else
+        return nil
+        #endif
+    }
+
+    private var nameAlignment: VerticalAlignment {
+        #if os(watchOS)
+        return .center
+        #else
+        return .firstTextBaseline
+        #endif
     }
 
     private var headerNameFont: Font {
