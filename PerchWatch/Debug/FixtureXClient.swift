@@ -196,10 +196,10 @@ struct FixtureXClient: XClient {
     }
 
     func user(id: String) async throws -> XUser {
-        // `-PerchFixtureBanner YES`: the profile with a banner, taken from a post's photo.
+        // `-PerchFixtureBanner YES`: the profile with a banner, taken from the video's still.
         if UserDefaults.standard.bool(forKey: "PerchFixtureBanner") {
             var user = library.home.tweets.map(\.author).first { $0.id == id } ?? library.profileUser
-            user.bannerURL = library.home.tweets.flatMap(\.media).first { $0.type == .photo }?.url
+            user.bannerURL = library.home.tweets.flatMap(\.media).first { $0.type == .video }?.url
             return user
         }
         if id == library.profileUser.id { return library.profileUser }

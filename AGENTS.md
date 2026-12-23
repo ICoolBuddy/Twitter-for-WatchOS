@@ -106,7 +106,7 @@ Each has a doc comment in `CrownRoutingTests.swift`. Pick the ones the change ca
 - Refresh: SR1 crown at the top, SR2 finger, SR3 a spin into the top must not refresh, S38 up and down
 - Back and taps: S24-S29, S31. Watch face taps: S32, S33. Feeds after a switch or return: S34-S37
 - Pictures only: SHOT4 rim, SHOT5 leading buttons, SHOT6 round buttons, SHOT7 settings and complications, SHOT8 loading light, SHOT9 everything 1.1.3 changed,
-  SHOT10 the feed after a relaunch (asserts)
+  SHOT10 the feed after a relaunch (asserts), SHOT11 following, removing a saved post, a GIF
 - The workflow says "success" when tests failed. Read the test log, not the run's colour.
 
 Harness: `-PerchFixtures YES` starts the fixture session, `-PerchScreen <name>` opens a screen, `-PerchFixtureFirst <post id>` puts a post on top, `-PerchFixtureDelay`, `-PerchSecondAccount`,

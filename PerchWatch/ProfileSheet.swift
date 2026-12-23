@@ -138,6 +138,8 @@ struct ProfileContent: View {
     @State private var wholeBio = false
     /// Height of the bar with the clock, which the banner lies behind.
     @State private var topInset: CGFloat = 56
+    /// Then there is no banner, rather than a sign for a missing picture behind the clock.
+    @State private var bannerFailed = false
     @AppStorage(PerchSettings.textScale) private var storedScale = 1.0
     @AppStorage(PerchSettings.boldText) private var boldText = false
     @State private var configuredFor: String?
@@ -224,10 +226,10 @@ struct ProfileContent: View {
         .padding(.top, 4)
         .background(alignment: .top) {
             if let b = u.bannerURL {
-                RemoteImage(url: b, maxPixel: 450, contentMode: .fill)
+                RemoteImage(url: b, maxPixel: 450, contentMode: .fill, onFailure: { bannerFailed = $0 })
                     .frame(width: WKInterfaceDevice.current().screenBounds.width, height: topInset + 4)
                     .clipped()
-                    .opacity(0.45)
+                    .opacity(bannerFailed ? 0 : 0.45)
                     .mask(LinearGradient(stops: [.init(color: .white, location: 0.6), .init(color: .clear, location: 1)],
                                          startPoint: .top, endPoint: .bottom))
                     .offset(y: -topInset)

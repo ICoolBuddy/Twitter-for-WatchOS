@@ -1105,6 +1105,35 @@ final class CrownRoutingTests: XCTestCase {
         XCTFail("S38 keeps its recording")
     }
 
+    /// SHOT11: a profile that can be followed, with a banner and without; removing a saved
+    /// post; the badge on a GIF.
+    func test71_followRemoveGifShots() {
+        guard Self.selected("SHOT11") else { return }
+        launch()
+        if tap("post.open." + FixtureID.photoPost), probe("post").waitForExistence(timeout: 10) {
+            settle()
+            let save = app.buttons["Save for offline"].firstMatch
+            if save.exists { save.tap(); settle() }
+            app.buttons["Remove from saved"].firstMatch.tap()
+            settle()
+            shot("113-remove")
+        } else { XCTFail("the post did not open") }
+        app.terminate()
+        for (name, extra) in [("banner", ["-PerchFixtureBanner", "YES"]), ("plain", [String]()),
+                              ("large", ["-PerchFixtureBanner", "YES", "-textScale", "1.3"])] {
+            launch(first: FixtureID.videoPost, extra: extra)
+            if tap("avatar." + FixtureID.videoPost), probe("profile").waitForExistence(timeout: 10) {
+                settle(); settle()
+                shot("114-follow-\(name)")
+            } else { XCTFail("no profile: \(name)") }
+            app.terminate()
+        }
+        launch(first: FixtureID.gifPost)
+        let tile = element("media.tile.\(FixtureID.gifPost).0")
+        for _ in 0..<14 where !(tile.exists && tile.frame.midY < 190 && tile.frame.midY > 60) { nudge() }
+        shot("115-gif")
+    }
+
     /// SHOT10: the feed on a first launch and on two relaunches, which start from stored
     /// posts. 1.1.3 drew nothing there at first.
     func test70_relaunchShowsTheFeed() {
