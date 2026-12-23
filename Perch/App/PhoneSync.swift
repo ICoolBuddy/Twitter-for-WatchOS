@@ -72,10 +72,21 @@ final class PhoneSync: NSObject, ObservableObject, SyncChannel {
     /// payload, so by sequence number alone an up-to-date Watch whose app is closed would
     /// read as "waiting" each time this app opens.
     private static let confirmedKey = "perch.sync.confirmedAccounts"
-    private static func accountsDigest() -> String {
-        let app = AppModel.shared
-        let raw = app.accounts.map { $0.id + ":" + $0.credentials.authToken }.joined(separator: "|")
+    private static func accountsDigest(_ accounts: [XAccount] = AppModel.shared.accounts) -> String {
+        let raw = accounts.map { $0.id + ":" + $0.credentials.authToken }.joined(separator: "|")
         return SHA256.hash(data: Data(raw.utf8)).map { String(format: "%02x", $0) }.joined()
+    }
+
+    /// When an account or its login last changed here; nil = not since this was first noted.
+    private static let knownAccountsKey = "perch.sync.knownAccounts"
+    private static let accountsChangedKey = "perch.sync.accountsChangedAt"
+    private var accountsChangedAt: Date? { UserDefaults.standard.object(forKey: Self.accountsChangedKey) as? Date }
+    private func noteAccounts(_ accounts: [XAccount]) {
+        let defaults = UserDefaults.standard
+        let digest = Self.accountsDigest(accounts), known = defaults.string(forKey: Self.knownAccountsKey)
+        guard digest != known else { return }
+        defaults.set(digest, forKey: Self.knownAccountsKey)
+        if known != nil { defaults.set(Date(), forKey: Self.accountsChangedKey) }
     }
 
     /// The Watch confirmed the newest payload this installation sent, or an earlier one
@@ -231,6 +242,7 @@ final class PhoneSync: NSObject, ObservableObject, SyncChannel {
             await store.observe { [weak self] in
                 Task { @MainActor in self?.storeChanged() }
             }
+            self?.noteAccounts(await store.accounts)
         }
     }
 
@@ -238,6 +250,7 @@ final class PhoneSync: NSObject, ObservableObject, SyncChannel {
         Task { [weak self] in
             guard let self else { return }
             let fp = await self.fingerprint()
+            self.noteAccounts(fp.accounts)
             guard fp != self.lastFingerprint else { return }
             self.lastFingerprint = fp
             self.scheduleSend()
@@ -420,10 +433,12 @@ final class PhoneSync: NSObject, ObservableObject, SyncChannel {
             }
         } else if let p = SyncPayload.from(dictionary: message), p.command == .logout {
             // A queued logout from an earlier session must not wipe a newer login.
-            if let lastSent, p.sentAt < lastSent { return }
-            // Logging out on the Watch logs out the iPhone too (the store wipe then sends
-            // one .logout back, which the Watch ignores: it is already logged out).
-            Task { await AppModel.shared.logout(propagate: false) }
+            // By when the logins last changed: every launch sends, so "older than the last
+            // send" undid a logout made while the two were apart.
+            if let changed = accountsChangedAt, p.sentAt < changed { return }
+            // Logging out on the Watch logs out the iPhone too. The .logout it sends back
+            // changes nothing there, but replaces the stored context with the old accounts.
+            Task { await AppModel.shared.logout() }
         }
     }
 

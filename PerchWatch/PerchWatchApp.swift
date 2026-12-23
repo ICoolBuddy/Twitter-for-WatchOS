@@ -28,6 +28,12 @@ struct PerchWatchApp: App {
         // Cached threads/profiles are per account; a removed account's go with it.
         AppModel.shared.onActiveAccountChange = { OfflineCache.setNamespace($0) }
         AppModel.shared.onAccountRemoved = { OfflineCache.clear(accountId: $0) }
+        // Until X answers, the count the face already shows.
+        AppModel.shared.storedUnread = { id in
+            guard PerchSettings.isOn(PerchSettings.checkNotifications),
+                  let shown = AppGroup.loadSnapshot(), shown.account == id else { return 0 }
+            return shown.unread
+        }
         ComplicationPublisher.start()
         UNUserNotificationCenter.current().delegate = UnreadAlertsDelegate.shared
         WatchSync.shared.start()
@@ -72,7 +78,12 @@ struct PerchWatchApp: App {
             switch phase {
             case .active:
                 BackgroundRefresh.scheduleSoon()
-                Task { await app.refreshBadge() }
+                Task {
+                    // Started before the first unlock, the logins could not be read then.
+                    if !app.isLoggedIn { await app.reloadState() }
+                    if app.viewer == nil { app.recheckViewer() }
+                    await app.refreshBadge()
+                }
                 Task { await app.posts.flush(client: app.client) }
                 SavedStore.shared.resumeIncomplete()
             // The decoded images stay: clearing them on every wrist-down made the feed
@@ -107,6 +118,8 @@ struct WatchRootView: View {
         if launchTarget.openNotifications {
             launchTarget.openNotifications = false
             if nav.path.last != .notifications { nav.path = [.notifications] }
+            // Left open there, the list was already loaded: it has to be asked again.
+            launchTarget.newNotifications.send()
         }
         if let feed = launchTarget.openFeed {
             launchTarget.openFeed = nil
@@ -223,6 +236,7 @@ struct WatchRootView: View {
             }
         }
         .environment(\.loadingGlow, glow)
+        .onReceive(app.posts.notices) { glow.status.say($0) }
         .animation(.easeInOut(duration: 0.2), value: app.sessionExpired)
         .onOpenURL { url in
             launchTarget.handle(url)
@@ -307,6 +321,8 @@ final class LaunchTarget: ObservableObject {
     @Published var openFeed: Feed?
     /// This feed is asked to show its newest posts (a tap on its icon on the watch face).
     let toTop = PassthroughSubject<HomeKind, Never>()
+    /// The notifications list is asked to show what is new.
+    let newNotifications = PassthroughSubject<Void, Never>()
     /// Goes up with every request: whatever covers the screen asked for closes itself.
     @Published private(set) var requests = 0
 
@@ -613,15 +629,9 @@ struct RootPager: View {
         .background(Color.black)
         // Reported for the whole pager (not per page), so a refresh that is still running
         // stays visible after swiping to the other feed or the menu.
-        .reportsLoading(forYou.isRefreshing || following.isRefreshing)
-        // The refresh status pill, also pager-wide: inside a page it slid away with
-        // that page while the refresh it described was still running.
-        .overlay(alignment: .bottom) {
-            RefreshStatus(isRefreshing: forYou.isRefreshing || following.isRefreshing,
-                          failed: visibleError)
-                .padding(.bottom, 4)
-                .allowsHitTesting(false)
-        }
+        // The other feed's refresh runs quietly.
+        .reportsRefresh(forYou, isShown: !showsFollowing)
+        .reportsRefresh(following, isShown: showsFollowing)
         .onAppear {
             // Only once: re-assigning the page every time the root comes back
             // from a pushed screen made the pager flash while it settled.
@@ -638,11 +648,7 @@ struct RootPager: View {
         }
         .onChange(of: scenePhase) { _, phase in
             if phase == .background { wasLeft = true }
-            if phase == .active {
-                let entered = wasLeft
-                wasLeft = false
-                refreshIfStale(entered: entered)
-            }
+            if phase == .active { refreshIfStale() }
         }
         // Another account's feeds begin at their newest posts (owner, 2026-12-20).
         .onChange(of: app.activeAccountId) { _, _ in
@@ -656,7 +662,11 @@ struct RootPager: View {
             guard autoRefreshOnOpen, !app.sessionExpired, canRefresh(list) else { return }
             Task { await list.refreshNewer() }
         }
-        .onChange(of: rootActive) { _, _ in syncVisibility() }
+        .onChange(of: rootActive) { _, active in
+            syncVisibility()
+            // Entered on an open post or photo: the feeds get their turn on the way back.
+            if active, wasLeft { refreshIfStale() }
+        }
         // The pager builds a page only when it is first selected, so without this the
         // off-screen feed had no real fetch and was only refreshed on arrival. Start
         // both, the one on screen first (the system pager is left untouched).
@@ -683,6 +693,8 @@ struct RootPager: View {
         }
     }
 
+    private var showsFollowing: Bool { control.page == 0 ? control.lastFeed == 2 : control.page == 2 }
+
     /// Which feed is on screen, decided here: a page that was never built cannot say so.
     private func syncVisibility() {
         forYouVisibility.isActive = rootActive && control.page == 1
@@ -702,9 +714,11 @@ struct RootPager: View {
     /// Only when "Refresh when opening the app" is on. The app was opened again: both feeds
     /// get their newer posts and begin at the top (owner, 2026-12-20). Only the wrist was
     /// lowered and raised: the feed on screen, and only if its reader is at the top.
-    private func refreshIfStale(entered: Bool) {
+    private func refreshIfStale() {
         guard autoRefreshOnOpen, rootActive, app.canBrowse, !app.sessionExpired,
               MediaPresenter.shared.target == nil else { return }
+        let entered = wasLeft
+        wasLeft = false
         let shown = feed(control.lastFeed == 2 ? .following : .forYou)
         guard entered else {
             guard control.page != 0, shown.place.atTop, canRefresh(shown.list) else { return }
@@ -736,12 +750,6 @@ struct RootPager: View {
         await setup.seedFromDisk(scope)
         await setup.start(client: app.client, posts: app.posts,
                           autoRefreshOnOpen: autoRefreshOnOpen)
-    }
-
-    /// The error of the feed on screen: the pill must not say "Couldn't update"
-    /// because of a failure in the feed the reader is not looking at.
-    private var visibleError: Bool {
-        (control.page == 2 ? following.error : forYou.error) != nil
     }
 
     private func goFeed(_ kind: HomeKind) {
@@ -849,6 +857,7 @@ final class PerchWatchDelegate: NSObject, WKApplicationDelegate {
                     refresh.expirationHandler = {
                         Task { @MainActor in
                             BackgroundRefresh.expire()
+                            await BackgroundRefresh.publishWhatArrived()
                             done.fire()
                         }
                     }

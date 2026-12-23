@@ -12,9 +12,43 @@ struct PagedListStatus<Item: Identifiable & Hashable>: View {
     var emptyHint: String? = nil
     var loading: Loading = .postSkeletons
 
-    enum Loading { case spinner, postSkeletons }
+    enum Loading { case spinner, postSkeletons, notificationSkeletons }
+
+    /// The placeholder over the rows that just took its place, on its way out.
+    @State private var fading = false
+
+    private var isWaiting: Bool {
+        switch list.phase {
+        case .idle, .loading: return true
+        default: return false
+        }
+    }
 
     var body: some View {
+        // Always there (empty over the content), or it could not see the loading end.
+        VStack(spacing: 0) {
+            if fading {
+                // No height: the rows are already where they belong, under it.
+                Color.clear.frame(height: 0)
+                    .overlay(alignment: .top) {
+                        placeholder
+                            .fixedSize(horizontal: false, vertical: true)
+                            .background(Color.black)
+                    }
+                    .transition(.opacity)
+                    .allowsHitTesting(false)
+            }
+            status
+        }
+        .zIndex(1)
+        .onChange(of: isWaiting) { was, now in
+            guard was, !now, !list.isEmpty, loading != .spinner else { fading = false; return }
+            fading = true
+            Task { withAnimation(.easeOut(duration: 0.22)) { fading = false } }
+        }
+    }
+
+    @ViewBuilder private var status: some View {
         switch list.phase {
         case .idle, .loading:
             placeholder
@@ -36,12 +70,18 @@ struct PagedListStatus<Item: Identifiable & Hashable>: View {
         case .spinner:
             LoadingArc().frame(maxWidth: .infinity).padding(.vertical, 30)
         case .postSkeletons:
-            VStack(spacing: 12) {
-                PostSkeleton(mediaHeight: 130)
-                PostSkeleton(mediaHeight: 110)
-                PostSkeleton(mediaHeight: 150)
+            Shimmer {
+                VStack(spacing: 12) {
+                    PostBars(mediaHeight: 130)
+                    PostBars(mediaHeight: 110)
+                    PostBars(mediaHeight: 150)
+                }
             }
             .padding(.vertical, 4)
+        case .notificationSkeletons:
+            Shimmer {
+                VStack(spacing: 0) { ForEach(0..<4, id: \.self) { _ in NotificationBars() } }
+            }
         }
     }
 
@@ -77,21 +117,19 @@ extension View {
     ) -> some View {
         self
             .background(Color.black)
-            .reportsLoading(list.isRefreshing || list.phase == .loading)
-            .modifier(OptionalPullToRefresh(isRefreshing: list.isRefreshing, failed: list.error != nil,
-                                            action: onRefresh))
+            .reportsRefresh(list)
+            .modifier(OptionalPullToRefresh(isRefreshing: list.isRefreshing, action: onRefresh))
             .postPresentation(profile: profile, media: media)
     }
 }
 
 private struct OptionalPullToRefresh: ViewModifier {
     var isRefreshing: Bool
-    var failed = false
     var action: (() async -> Void)?
 
     @ViewBuilder func body(content: Content) -> some View {
         if let action {
-            content.pullToRefresh(isRefreshing: isRefreshing, failed: failed, action: action)
+            content.pullToRefresh(isRefreshing: isRefreshing, action: action)
         } else {
             content
         }

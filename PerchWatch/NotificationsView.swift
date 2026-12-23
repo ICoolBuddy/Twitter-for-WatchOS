@@ -9,7 +9,8 @@ struct NotificationsView: View {
     @State private var configuredKey: String?
     @State private var profileTarget: ProfileTarget?
     @State private var mediaTarget: MediaTarget?
-    @AppStorage("perch.notifications.kind") private var kindRaw = NotificationKind.all.rawValue
+    /// Always opens on All: only that list can clear the unread count.
+    @State private var kindRaw = NotificationKind.all.rawValue
     private var kind: NotificationKind { NotificationKind(rawValue: kindRaw) ?? .all }
     /// The first page marked everything seen: stop drawing "unread" dots.
     @State private var markedRead = false
@@ -22,7 +23,8 @@ struct NotificationsView: View {
                 if !list.isEmpty, let error = list.error, !list.isRefreshing {
                     StaleListNote(error: error, updated: list.lastUpdated).padding(.bottom, 4)
                 }
-                PagedListStatus(list: list, emptyText: kind == .all ? "No notifications yet" : "No mentions yet")
+                PagedListStatus(list: list, emptyText: kind == .all ? "No notifications yet" : "No mentions yet",
+                                loading: .notificationSkeletons)
 
                 ForEach(list.items) { n in
                     NotificationRow(notification: n, read: markedRead,
@@ -49,6 +51,14 @@ struct NotificationsView: View {
                 if !Task.isCancelled, cached.read == true { markedRead = true }
             }
             if !Task.isCancelled, !list.hasLoadedFirstPage { await list.refresh() }
+        }
+        .onReceive(LaunchTarget.shared.newNotifications) { _ in
+            if kind != .all {
+                kindRaw = NotificationKind.all.rawValue     // the task above loads it
+                markedRead = false
+            } else if list.hasLoadedFirstPage, !list.isFetching {
+                Task { await list.refresh() }
+            }
         }
         .swipeBack()
     }

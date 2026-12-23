@@ -1,6 +1,9 @@
 import Foundation
 import SwiftUI
 import XKit
+#if os(watchOS)
+import WatchKit
+#endif
 
 /// Implemented by the platform-specific WatchConnectivity bridges.
 @MainActor
@@ -85,7 +88,13 @@ final class AppModel: ObservableObject {
             await store.observe { (event: XSessionEvent) in
                 Task { @MainActor in await AppModel.shared.apply(event) }
             }
-            await self?.reloadState()
+            // A launch in the background must not fetch the profile; `.active` does it then.
+            #if os(watchOS)
+            let onScreen = WKApplication.shared().applicationState != .background
+            #else
+            let onScreen = true
+            #endif
+            await self?.reloadState(loadsViewer: onScreen)
         }
     }
 
@@ -120,6 +129,7 @@ final class AppModel: ObservableObject {
         #if DEBUG
         if hasDebugSession { return }
         #endif
+        await store.readAgainIfLocked()
         let newAccounts = await store.accounts
         // Removed here or on the iPhone: nothing it cached may be read again.
         for gone in Set(accounts.map(\.id)).subtracting(newAccounts.map(\.id)) {

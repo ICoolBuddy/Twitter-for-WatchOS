@@ -35,6 +35,15 @@ jobs:
             grep -q "$b" project.yml || { echo "::error::$f is not in EXCLUDED_SOURCE_FILE_NAMES"; exit 1; }
           done
 
+      # An interpolated name or description compiles, and then WidgetKit stops the whole
+      # extension: 1.1.0 shipped with every complication black.
+      - name: Widget names must be fixed text
+        run: |
+          if grep -nE '\.(configurationDisplayName|description)\(' PerchWidget/*.swift \
+             | grep -vE '\.(configurationDisplayName|description)\("[^"\\]*"\)'; then
+            echo "::error::widget names and descriptions must be fixed text"; exit 1
+          fi
+
       - name: Select Xcode
         run: |
           if [ ! -d "$XCODE_APP" ]; then

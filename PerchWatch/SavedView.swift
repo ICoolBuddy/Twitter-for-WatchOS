@@ -93,6 +93,7 @@ struct SavedView: View {
 private struct SavedRow: View {
     let post: SavedStore.SavedPost
     let downloading: Bool
+    private var store: SavedStore { .shared }
     var size: String? = nil
 
     @AppStorage(PerchSettings.textScale) private var storedScale = 1.0
@@ -132,14 +133,18 @@ private struct SavedRow: View {
                 }
             }
 
+            if let quote = tweet.quotedTweet?.value {
+                QuotedTweetView(tweet: quote, hidesMedia: true)      // its picture is not saved
+            }
+
             if let size {
                 Text(size)
                     .font(.system(size: 11).monospacedDigit())
                     .foregroundStyle(.secondary)
             }
             if downloading {
-                ProgressView().scaleEffect(0.6)
-            } else if let problem = post.problem {
+                LoadingArc(size: 14)
+            } else if let problem = store.problemText(post) {
                 Label(problem, systemImage: "exclamationmark.triangle")
                     .font(.system(size: 11))
                     .foregroundStyle(.orange)
@@ -160,6 +165,7 @@ struct SavedDetailView: View {
     @AppStorage(PerchSettings.boldText) private var boldText = false
     /// Opened on the saved files, in the viewer the timeline uses.
     @State private var viewer: MediaTarget?
+    @State private var asksToRemove = false
 
     private var textScale: CGFloat { CGFloat(storedScale) }
 
@@ -184,6 +190,8 @@ struct SavedDetailView: View {
         .fullScreenCover(item: $viewer) { target in
             MediaViewer(target: target, inCover: true)
         }
+        // A tap on the watch face: what covers the screen it asked for closes.
+        .onReceive(LaunchTarget.shared.$requests.dropFirst()) { _ in viewer = nil }
     }
 
     private func content(_ post: SavedStore.SavedPost) -> some View {
@@ -208,11 +216,15 @@ struct SavedDetailView: View {
                 }
             }
 
+            if let quote = tweet.quotedTweet?.value {
+                QuotedTweetView(tweet: quote, hidesMedia: true)
+            }
+
             if store.saving.contains(id) {
                 Label("Downloading", systemImage: "arrow.down.circle")
                     .font(.system(size: 12))
                     .foregroundStyle(.secondary)
-            } else if let problem = post.problem {
+            } else if let problem = store.problemText(post) {
                 Label(problem, systemImage: "exclamationmark.triangle")
                     .font(.system(size: 12))
                     .foregroundStyle(.orange)
@@ -223,13 +235,18 @@ struct SavedDetailView: View {
             }
 
             Button(role: .destructive) {
-                store.remove(id)
-                popScreen?()
+                asksToRemove = true
             } label: {
                 Text("Remove from saved").glassWideButton(tint: .red)
             }
             .buttonStyle(.swipeSafe)
             .padding(.top, 4)
+            .confirmationDialog("Remove the offline copy?", isPresented: $asksToRemove, titleVisibility: .visible) {
+                Button("Remove", role: .destructive) {
+                    store.remove(id)
+                    popScreen?()
+                }
+            }
         }
         .padding(.horizontal, Metrics.horizontalPadding)
         .padding(.vertical, 6)

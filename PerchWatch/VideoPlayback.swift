@@ -19,6 +19,9 @@ final class VideoPlayback: ObservableObject {
     @Published private(set) var buffered: Double = 0
     /// True until the first frame has really been shown (poster + bar on top).
     @Published private(set) var loading = true
+    /// Playback began and now waits for the network.
+    @Published private(set) var stalled = false
+    private var waitingSince: Date?
     @Published private(set) var failed: String?
     /// The Watch's output volume 0…1 (the crown changes it through
     /// `SystemVolumeControl`); the player itself always plays at full gain.
@@ -163,6 +166,8 @@ final class VideoPlayback: ObservableObject {
             retriedNetworkFailure = false
         }
         player.pause()
+        waitingSince = nil
+        stalled = false
         if backgroundSession { clearNowPlaying() }
     }
 
@@ -383,6 +388,16 @@ final class VideoPlayback: ObservableObject {
         // keep the poster until the clock has really moved, so the reader never
         // sees the player's black frame.
         if loading, playing, now > 0.15 { loading = false }
+
+        // Out of data in the middle: without a word it looks frozen.
+        if !loading, player.timeControlStatus == .waitingToPlayAtSpecifiedRate {
+            let since = waitingSince ?? Date()
+            waitingSince = since
+            if !stalled, Date().timeIntervalSince(since) > 0.8 { stalled = true }
+        } else {
+            waitingSince = nil
+            if stalled { stalled = false }
+        }
     }
 
     private func bufferedSeconds(_ item: AVPlayerItem) -> Double {
@@ -409,6 +424,13 @@ enum BackgroundAudio {
             then(false, token)
             return
         }
+        // Long-form audio needs headphones: without them watchOS can ask where to play before
+        // a ten-second clip starts. Then the Watch itself plays it, at once.
+        let bluetooth: Set<AVAudioSession.Port> = [.bluetoothA2DP, .bluetoothLE, .bluetoothHFP]
+        guard session.currentRoute.outputs.contains(where: { bluetooth.contains($0.portType) }) else {
+            then(false, token)
+            return
+        }
         do {
             try session.setCategory(.playback, mode: .default, policy: .longFormAudio, options: [])
         } catch {
@@ -417,7 +439,11 @@ enum BackgroundAudio {
         }
         session.activate(options: []) { ok, _ in
             Task { @MainActor in
-                if !ok { try? session.setCategory(.soloAmbient) }
+                if !ok {
+                    try? session.setCategory(.soloAmbient)
+                    // It never began, so the one before it is still the one to release.
+                    if newest == token { newest = token - 1 }
+                }
                 then(ok, token)
             }
         }

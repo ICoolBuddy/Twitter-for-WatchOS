@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 import SwiftUI
 import XKit
@@ -28,6 +29,10 @@ final class PostStateStore: ObservableObject {
     /// connection is back.
     @Published private(set) var pendingCount = 0
 
+    /// Word about a tap for the pill at the bottom: refused by X, or waiting for a connection.
+    enum Notice { case refused(String), willSend }
+    let notices = PassthroughSubject<Notice, Never>()
+
     private var queue: [PendingAction] = []
     private var flushing = false
     /// The account taps are made as (set by `AppModel`).
@@ -42,7 +47,10 @@ final class PostStateStore: ObservableObject {
 
     /// One like/repost/bookmark tap that still has to reach X.
     struct PendingAction: Codable, Equatable {
-        enum Kind: String, Codable { case like, retweet, bookmark }
+        enum Kind: String, Codable {
+            case like, retweet, bookmark
+            var name: String { self == .like ? "Like" : self == .retweet ? "Repost" : "Bookmark" }
+        }
         var kind: Kind
         var tweetId: String
         var on: Bool
@@ -212,6 +220,7 @@ final class PostStateStore: ObservableObject {
                 removeQueued(key, account: account)
                 return
             }
+            let waited = isQueued(key, account: account)
             do {
                 try await send(key.kind, on: want, tweetId: key.tweetId, client: client)
                 guard account == accountId else {       // account switched meanwhile
@@ -219,6 +228,8 @@ final class PostStateStore: ObservableObject {
                     return
                 }
                 confirmed[key] = want
+                // Public, and out now. Not for one sent later by itself.
+                if key.kind == .retweet, want, !waited { Haptics.success() }
                 removeQueued(key, account: account)
                 if desired[key] == want { desired[key] = nil }
             } catch {
@@ -235,10 +246,17 @@ final class PostStateStore: ObservableObject {
                     // waited is only given up when X refuses this very post, not for an
                     // expired session or a hotel's login page.
                     enqueue(PendingAction(kind: key.kind, tweetId: key.tweetId, on: latest, accountId: account))
+                    if !waited {
+                        Haptics.retry()
+                        notices.send(.willSend)
+                    }
                 } else {
                     // Refused for good: the post shows what X has, and nothing stays queued.
                     if let c = confirmed[key] { revert(key, to: c) }
-                    if confirmed[key] != latest { Haptics.failure() }
+                    if confirmed[key] != latest {
+                        Haptics.failure()
+                        notices.send(.refused(key.kind.name))
+                    }
                     removeQueued(key, account: account)
                 }
                 return
@@ -357,6 +375,11 @@ enum Haptics {
     static func success() {
         #if os(watchOS)
         if PerchSettings.isOn(PerchSettings.haptics) { WKInterfaceDevice.current().play(.success) }
+        #endif
+    }
+    static func retry() {
+        #if os(watchOS)
+        if PerchSettings.isOn(PerchSettings.haptics) { WKInterfaceDevice.current().play(.retry) }
         #endif
     }
     static func failure() {

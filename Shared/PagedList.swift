@@ -68,6 +68,21 @@ final class PagedList<Item: Identifiable & Hashable>: ObservableObject {
     var onPage: (([Item]) -> Void)?
     /// Optional row filter (timeline filler); applied to every incoming page.
     var skip: ((Item) -> Bool)?
+    /// The reader is further down: newer posts put above would push the text away, so they
+    /// wait until the top is reached (`showWaiting`).
+    var holdsNewer: (() -> Bool)?
+    private var waiting: [Item] = []
+    /// How many rows the last refresh brought; nil when it failed or was cancelled.
+    private(set) var lastAdded: Int?
+
+    func showWaiting() {
+        guard !waiting.isEmpty else { return }
+        let fresh = waiting
+        waiting = []
+        items = merged(items, with: fresh)
+        announcePosition()
+    }
+
     /// In order of time (Following): a first page that shares nothing with the stored list
     /// left a gap between the two.
     var isChronological = false
@@ -127,6 +142,8 @@ final class PagedList<Item: Identifiable & Hashable>: ObservableObject {
         loadTask = nil
         items = []
         readerAt = nil
+        waiting = []
+        lastAdded = nil
         cursor = nil
         topCursor = nil
         reachedEnd = false
@@ -153,6 +170,7 @@ final class PagedList<Item: Identifiable & Hashable>: ObservableObject {
         let gen = generation
         isLoading = true
         isRefreshing = true
+        lastAdded = nil
         error = nil
         defer { if gen == generation { isLoading = false; isRefreshing = false } }
         do {
@@ -168,6 +186,8 @@ final class PagedList<Item: Identifiable & Hashable>: ObservableObject {
             // By time, and nothing in common with what is shown: there are posts in between.
             // They would only arrive below the old ones, so the list begins anew.
             let known = Set(items.map(\.id))
+            waiting = []
+            lastAdded = fresh.filter { !known.contains($0.id) && alreadySeen?($0) != true }.count
             let hasGap = isChronological && cursor == nil && !fresh.isEmpty && !fresh.contains { known.contains($0.id) }
             if merge, !items.isEmpty, !hasGap {
                 items = merged(items, with: fresh)
@@ -211,20 +231,28 @@ final class PagedList<Item: Identifiable & Hashable>: ObservableObject {
         let gen = generation
         isLoading = true
         isRefreshing = true
+        lastAdded = nil
         error = nil
         defer { if gen == generation { isLoading = false; isRefreshing = false } }
         do {
             let page = try await topFetch(top)
             try Task.checkCancellation()
             guard gen == generation else { return }
-            let fresh = dedupe(page.items).filter { skip?($0) != true }
-            items = merged(items, with: fresh)
+            let fresh = dedupe(page.items + waiting).filter { skip?($0) != true }
+            let known = Set((items + waiting).map(\.id))
+            lastAdded = fresh.filter { !known.contains($0.id) && alreadySeen?($0) != true }.count
+            if holdsNewer?() == true {
+                waiting = fresh
+            } else {
+                waiting = []
+                items = merged(items, with: fresh)
+            }
             // The bottom cursor still belongs to the end of the list: untouched.
             topCursor = page.top ?? topCursor
             lastUpdated = Date()
             lastFailure = nil
             hasLoadedFirstPage = true
-            onFirstPage?(Array(items.prefix(40)), topCursor)
+            onFirstPage?(Array(merged(items, with: waiting).prefix(40)), topCursor)
             onPage?(fresh)
             announcePosition()
         } catch is CancellationError {

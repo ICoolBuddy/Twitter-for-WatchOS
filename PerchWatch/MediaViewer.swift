@@ -460,7 +460,7 @@ private struct MediaVideoPage: View {
             }
             if let failure = playback.failed {
                 unavailable(failure)
-            } else if playback.loading {
+            } else if playback.loading || playback.stalled {
                 loadingBar
             }
 
@@ -600,7 +600,7 @@ private struct MediaVideoPage: View {
     }
 
     private var bufferingText: String {
-        guard playback.buffered > 0.02 else { return "Buffering" }
+        guard !playback.stalled, playback.buffered > 0.02 else { return "Buffering" }
         return "Buffering \(Int((playback.buffered * 100).rounded()))%"
     }
 }

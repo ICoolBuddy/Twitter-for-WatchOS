@@ -15,11 +15,8 @@ import XKit
 /// instead of staying lit until the next scroll.
 struct PullToRefresh: ViewModifier {
     let isRefreshing: Bool
-    /// The last refresh failed: the line says so instead of "Updated".
-    var failed = false
-    /// Off for screens that show their own fetch status: the spinner stays, the
-    /// status text is skipped.
-    var showsIndicator = true
+    /// False on the two home feeds (only the scripted pull of the UI tests asks).
+    var isPushedList = true
     let action: () async -> Void
 
     /// A full finger pull (points of overscroll). The rim follows the finger both ways.
@@ -38,32 +35,26 @@ struct PullToRefresh: ViewModifier {
     /// A crown turn counts only once the list has been at the top this long: spinning
     /// up the feed and running into the top is not a pull.
     static let arrivalPause: TimeInterval = 0.4
-    /// The crown's rubber band unwinds by itself; if it stops short of the
-    /// threshold, forget the partial pull instead of leaving the arrow up.
-    static let crownIdle: UInt64 = 900_000_000
-    /// After this much quiet the crown travel itself is dropped (not just the arrow):
-    /// a few leftover points must not turn a later nudge into a refresh. Longer than the
-    /// gap between two turns (the UI tests need ~6 s for one).
-    static let crownDecay: UInt64 = 8_000_000_000
+    /// Let go short of the threshold: the rim and the travel are forgotten together after
+    /// this long. What the rim no longer shows must not turn a later nudge into a refresh.
+    static let crownIdle: UInt64 = {
+        #if DEBUG
+        // The UI tests need about 6 s for one crown turn.
+        let test = UserDefaults.standard.double(forKey: "PerchCrownIdle")
+        if test > 0 { return UInt64(test * 1_000_000_000) }
+        #endif
+        return 2_000_000_000
+    }()
 
     @State private var tracker = OverscrollTracker()
     @State private var pull = PullState()
     @Environment(\.loadingGlow) private var glow
     @State private var idleTask: Task<Void, Never>?
-    @State private var decayTask: Task<Void, Never>?
 
     func body(content: Content) -> some View {
         content
             .onAppear { pull.rim = glow.pull }
             .onDisappear { pull.reset() }
-            // The status the owner liked: a flat black pill at the bottom edge.
-            .overlay(alignment: .bottom) {
-                if showsIndicator {
-                    RefreshStatus(isRefreshing: isRefreshing, failed: failed)
-                        .padding(.bottom, 4)
-                        .allowsHitTesting(false)
-                }
-            }
             .onScrollGeometryChange(for: CGFloat.self) { geo in
                 // Overscroll: positive while dragged down past the top.
                 -(geo.contentOffset.y + geo.contentInsets.top)
@@ -109,6 +100,8 @@ struct PullToRefresh: ViewModifier {
                 && Date().timeIntervalSince(tracker.arrived) > Self.arrivalPause
             tracker.finger = false
         }
+        // A pull that is being held stays, however long; the clock runs from letting go.
+        if phase == .interacting { idleTask?.cancel() } else { scheduleCrownIdle() }
         if phase == .interacting, !tracker.interacting { tracker.peak = tracker.crown; tracker.sprung = nil }
         if phase != .interacting, tracker.interacting, !tracker.finger, tracker.crown < tracker.peak,
            tracker.last > -4, let sprung = tracker.sprung,
@@ -199,11 +192,16 @@ struct PullToRefresh: ViewModifier {
             if delta > 0, !isRefreshing, t.interacting ? t.fromTop : delta <= 8 {
                 // Not capped during a movement, so going back takes off exactly what was added
                 // and the rim stays with the finger.
+                // Back at rest quicker than a hand can turn: the band sprang back between two
+                // clicks of one turn. What was gained before it counts on.
+                if let sprung = t.sprung, sprung.timeIntervalSince(t.peakAt) < Self.springTime {
+                    t.crown = max(t.crown, t.peak)
+                }
                 t.crown += delta
                 t.peak = t.crown
                 t.peakAt = Date()
                 t.sprung = nil
-                scheduleCrownDecay()
+                if !t.interacting { scheduleCrownIdle() }
                 #if DEBUG
                 PerchTrace.acc += 1
                 #endif
@@ -230,20 +228,22 @@ struct PullToRefresh: ViewModifier {
             return
         }
 
+        // Began below the top (or right after arriving there): this may be the crown running into
+        // the top, which must not refresh. A finger is only certain past `onlyFinger`; until
+        // then the rim follows without arming, instead of closing all at once there.
+        if t.interacting, !t.fromTop, t.crown == 0 {
+            pull.set(max(0, overscroll - 20) / 20)
+            return
+        }
+
         // The crown, or a finger that has not gone further than a crown turn can: the travel adds up over turns. The
         // refresh starts when the turn ends (`phaseChanged`); until then it can be turned back.
         let progress = min(1, t.crown / Self.crownThreshold)
         if progress >= 1 { setReady(true) } else if progress < Self.reopens { setReady(false) }
         pull.set(t.ready ? 1 : progress)
-        if t.ready {
-            if !t.interacting { fire() }
-        } else {
-            scheduleCrownIdle()
-        }
+        if t.ready, !t.interacting { fire() }
     }
 
-    /// The crown stopped short of the threshold: hide the arrow now, drop the travel
-    /// after a few seconds of quiet.
     private func scheduleCrownIdle() {
         idleTask?.cancel()
         guard tracker.crown > 0 else { return }
@@ -252,27 +252,8 @@ struct PullToRefresh: ViewModifier {
             guard !Task.isCancelled else { return }
             await MainActor.run {
                 guard !isRefreshing, !tracker.fired else { return }
-                // Hide the arrow, keep the travel: a crown turn is slow (UI tests:
-                // ~6 s apart) and zeroing here meant the pull could never add up.
-                pull.reset()
-            }
-        }
-    }
-
-    /// A pull left half-done must not wait forever to trip a later nudge. Restarted on
-    /// every accumulation, so slow crown turns never lose their travel.
-    private func scheduleCrownDecay() {
-        decayTask?.cancel()
-        decayTask = Task {
-            try? await Task.sleep(nanoseconds: Self.crownDecay)
-            guard !Task.isCancelled else { return }
-            await MainActor.run {
-                guard !isRefreshing, !tracker.fired else { return }
                 tracker.crown = 0
                 pull.reset()
-                #if DEBUG
-                PerchTrace.zeroed += 1
-                #endif
             }
         }
     }
@@ -282,7 +263,7 @@ struct PullToRefresh: ViewModifier {
     /// `-PerchPullDemo release|cancel` plays a finger that goes up and down on a pushed list
     /// and lets go past or before the end, `crown|crownback` the same with two crown turns.
     private func playPull() async {
-        guard showsIndicator, let how = UserDefaults.standard.string(forKey: "PerchPullDemo") else { return }
+        guard isPushedList, let how = UserDefaults.standard.string(forKey: "PerchPullDemo") else { return }
         try? await Task.sleep(for: .seconds(3))
         guard !Task.isCancelled else { return }
         func move(_ stops: [CGFloat], steps: Int = 27) async {
@@ -447,77 +428,117 @@ private struct HalfRim: Shape {
     }
 }
 
-/// The fetch, said out loud: what is happening and how fast the link is going,
-/// then a short "Updated" so the end of a refresh is visible without a jump.
-struct RefreshStatus: View {
-    var isRefreshing: Bool
-    var failed = false
+/// What the pill at the bottom edge says: a refresh under way, then its result, or word
+/// about a tap. One per layer of the screen, like the rim (`LoadingGlow`).
+final class StatusLine: ObservableObject {
+    enum Message: Equatable {
+        case refreshing, news(Int), nothingNew, offline, failed
+        /// A tap: X refused it, or it waits for a connection.
+        case refused(String), willSend
+    }
+    @Published private(set) var message: Message?
+    private var owner: UUID?
+    private var hide: Task<Void, Never>?
 
-    @State private var finished = false
-    /// The outcome of the refresh that just ended, so the tail says the truth.
-    @State private var lastFailed = false
-    @State private var finishTask: Task<Void, Never>?
+    static var appear: Animation { .spring(response: 0.32, dampingFraction: 0.86) }
 
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    private var appear: Animation {
-        reduceMotion ? .easeOut(duration: 0.2) : .spring(response: 0.32, dampingFraction: 0.86)
+    func begin(by id: UUID) {
+        hide?.cancel()
+        owner = id
+        withAnimation(Self.appear) { message = .refreshing }
     }
 
+    /// nil: ended without a result (cancelled, or the screen is gone).
+    func end(_ result: Message?, by id: UUID) {
+        guard owner == id else { return }
+        owner = nil
+        guard let result else {
+            withAnimation(.easeOut(duration: 0.25)) { message = nil }
+            return
+        }
+        show(result, for: 1.4)
+    }
+
+    func say(_ message: Message) {
+        // A refresh that is still running has its say when it ends.
+        guard owner == nil else { return }
+        show(message, for: 2)
+    }
+
+    func say(_ notice: PostStateStore.Notice) {
+        switch notice {
+        case .refused(let what): say(.refused(what))
+        case .willSend: say(.willSend)
+        }
+    }
+
+    private func show(_ new: Message, for seconds: Double) {
+        hide?.cancel()
+        withAnimation(Self.appear) { message = new }
+        hide = Task { @MainActor in
+            try? await Task.sleep(for: .seconds(seconds))
+            guard !Task.isCancelled else { return }
+            withAnimation(.easeOut(duration: 0.25)) { self.message = nil }
+        }
+    }
+}
+
+struct RefreshStatus: View {
+    @ObservedObject var status: StatusLine
+    @AppStorage(PerchSettings.accent) private var accentRaw = AccentChoice.blue.rawValue
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     var body: some View {
-        // A ZStack (not a bare `if`) so the observer below stays alive while the
-        // pill is hidden — otherwise it could never notice the refresh ending.
         ZStack(alignment: .bottom) {
-            if isRefreshing || finished {
-                pill
+            if let message = status.message {
+                pill(message)
                     .transition(reduceMotion ? .opacity
                         : .asymmetric(insertion: .move(edge: .bottom).combined(with: .opacity), removal: .opacity))
             }
         }
-        .onChange(of: isRefreshing) { _, refreshing in
-            finishTask?.cancel()
-            if refreshing {
-                withAnimation(appear) { finished = false }
-            } else {
-                lastFailed = failed
-                withAnimation(appear) { finished = true }
-                finishTask = Task {
-                    try? await Task.sleep(nanoseconds: 1_400_000_000)
-                    guard !Task.isCancelled else { return }
-                    withAnimation(.easeOut(duration: 0.25)) { finished = false }
-                }
-            }
-        }
+        // At the edge of the display, not above the safe area: there it lay on the post.
+        .padding(.bottom, 16)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+        .ignoresSafeArea()
+        .allowsHitTesting(false)
     }
 
-    private var pill: some View {
+    private func pill(_ message: StatusLine.Message) -> some View {
         HStack(spacing: 4) {
-            if isRefreshing {
+            switch message {
+            case .refreshing:
                 Text("Refreshing")
-                TimelineView(.periodic(from: .now, by: 0.5)) { _ in
-                    let rate = TransferMonitor.shared.snapshot().bytesPerSecond
-                    // Sub-kilobyte traffic is mostly headers: say nothing.
-                    if rate >= 500 {
-                        Text("· " + TransferMonitor.formatRate(rate))
-                            .foregroundStyle(.white.opacity(0.55))
-                    }
-                }
-            } else if lastFailed {
-                Image(systemName: "exclamationmark.triangle.fill")
-                    .font(.system(size: 9, weight: .bold))
-                    .foregroundStyle(.orange)
+            case .news(let n):
+                Text("\(n)").foregroundStyle((AccentChoice(rawValue: accentRaw) ?? .blue).color)
+                Text("new")
+            case .nothingNew:
+                Text("Nothing new")
+            case .offline:
+                icon("wifi.slash")
+                Text("Offline")
+            case .failed:
+                icon("exclamationmark.triangle.fill")
                 Text("Couldn't update")
-            } else {
-                Image(systemName: "checkmark")
-                    .font(.system(size: 9, weight: .bold))
-                    .foregroundStyle(.green)
-                Text("Updated")
+            case .refused(let what):
+                icon("exclamationmark.triangle.fill")
+                Text("\(what) refused by X")
+            case .willSend:
+                icon("clock")
+                Text("Will send later")
             }
         }
-        .font(.system(size: 11, weight: .medium))
-        .foregroundStyle(.white.opacity(0.9))
+        .font(.system(size: 11, weight: .semibold))
+        .lineLimit(1)
+        .foregroundStyle(.white.opacity(0.92))
         .padding(.horizontal, 9)
-        .padding(.vertical, 3)
+        .frame(height: 20)
         .glassPlatter(Capsule(), interactive: false)
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("status.pill")
+    }
+
+    private func icon(_ name: String) -> some View {
+        Image(systemName: name).font(.system(size: 9, weight: .bold)).foregroundStyle(.orange)
     }
 }
 
@@ -549,9 +570,8 @@ private final class OverscrollTracker {
 }
 
 extension View {
-    func pullToRefresh(isRefreshing: Bool, failed: Bool = false, showsIndicator: Bool = true,
+    func pullToRefresh(isRefreshing: Bool, isPushedList: Bool = true,
                        action: @escaping () async -> Void) -> some View {
-        modifier(PullToRefresh(isRefreshing: isRefreshing, failed: failed,
-                               showsIndicator: showsIndicator, action: action))
+        modifier(PullToRefresh(isRefreshing: isRefreshing, isPushedList: isPushedList, action: action))
     }
 }

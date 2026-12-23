@@ -130,6 +130,24 @@ public struct KeychainStore: Sendable {
         #endif
     }
 
+    /// The entry is there but may not be read yet: before the first unlock after a restart.
+    /// Not the same as "no account".
+    func isLocked(account: String) -> Bool {
+        #if canImport(Security)
+        let q: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: account,
+            kSecReturnData as String: true,
+            kSecMatchLimit as String: kSecMatchLimitOne,
+        ]
+        var out: AnyObject?
+        return SecItemCopyMatching(q as CFDictionary, &out) == errSecInteractionNotAllowed
+        #else
+        return false
+        #endif
+    }
+
     public func delete(account: String) {
         #if canImport(Security)
         let q: [String: Any] = [

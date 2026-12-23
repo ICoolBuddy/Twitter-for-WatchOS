@@ -268,7 +268,13 @@ struct FeedPostView: View {
                 }
                 // The long-text estimate scans the string: once per body pass.
                 if !t.text.isEmpty { textBlock(clamped: isClamped) }
-                if !compact, !t.media.isEmpty {
+                if compact, let first = t.media.first {
+                    // A parent post in a thread: a picture is at least announced, and opens it.
+                    NavigationLink(value: Route.post(IdentifiedRoute(t))) {
+                        HiddenMediaLabel(media: first).font(metaFont).tallTarget()
+                    }
+                    .buttonStyle(.swipeSafe)
+                } else if !t.media.isEmpty {
                     mediaBlock
                 }
                 if let q = t.quotedTweet?.value, q.isTombstone {
@@ -335,7 +341,7 @@ struct FeedPostView: View {
 
                 // The handle and time open the post: a post with only a picture had no
                 // way to its page (date, replies, Save) at all.
-                if linkToPost, !compact {
+                if linkToPost {
                     NavigationLink(value: Route.post(IdentifiedRoute(t))) { metaLine }
                         .buttonStyle(.swipeSafe)
                         .accessibilityHint("Opens the post")

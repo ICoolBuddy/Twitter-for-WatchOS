@@ -314,6 +314,20 @@ public enum XError: Error, Sendable, Equatable, LocalizedError {
         return nil
     }
 
+    /// Why a post or reply is not on X, for the person who wrote it. After a lost answer
+    /// nobody knows whether it arrived, and the words say so.
+    public var sendFailureText: String {
+        if isDuplicatePost { return "X already has this post." }
+        switch self {
+        case .network(let m) where m.lowercased().contains("offline"):
+            return "No connection. Not sent."
+        case .network, .server, .decoding:
+            return "Not sure it was posted. Check before sending again."
+        default:
+            return errorDescription ?? "Not sent."
+        }
+    }
+
     /// X refused a post because it already has the same one (code 187).
     public var isDuplicatePost: Bool {
         guard case .graphQL(let messages) = self else { return false }

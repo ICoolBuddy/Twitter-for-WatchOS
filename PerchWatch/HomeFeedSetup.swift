@@ -53,6 +53,8 @@ struct HomeFeedSetup {
         list.keepPicturesReady(while: { visibility.isActive })
         list.skip = { $0.isFiller }
         list.isChronological = kind == .following
+        let place = self.place
+        list.holdsNewer = { !place.atTop }
     }
 
     /// The cached posts, read off the main thread. Scope and configuration are taken

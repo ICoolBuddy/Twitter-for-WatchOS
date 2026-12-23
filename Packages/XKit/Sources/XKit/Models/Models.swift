@@ -97,14 +97,17 @@ public struct XMedia: Codable, Hashable, Sendable, Identifiable {
     public var height: Int
     public var altText: String?
     public var variants: [XVideoVariant]
+    /// A video's length in seconds; nil in posts stored before it was kept.
+    public var duration: Double?
 
-    public init(id: String, type: XMediaType, url: URL, width: Int, height: Int, altText: String? = nil, variants: [XVideoVariant] = []) {
+    public init(id: String, type: XMediaType, url: URL, width: Int, height: Int, altText: String? = nil,
+                variants: [XVideoVariant] = [], duration: Double? = nil) {
         self.id = id; self.type = type; self.url = url; self.width = width; self.height = height
-        self.altText = altText; self.variants = variants
+        self.altText = altText; self.variants = variants; self.duration = duration
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, type, url, width, height, altText, variants
+        case id, type, url, width, height, altText, variants, duration
     }
 
     /// Tolerant decode for persisted JSON (see `XTweet.init(from:)`). Only the URL is
@@ -121,6 +124,7 @@ public struct XMedia: Codable, Hashable, Sendable, Identifiable {
         width = (try? c.decode(Int.self, forKey: .width)) ?? 16
         height = (try? c.decode(Int.self, forKey: .height)) ?? 9
         altText = try? c.decodeIfPresent(String.self, forKey: .altText)
+        duration = try? c.decodeIfPresent(Double.self, forKey: .duration)
         variants = ((try? c.decode([Failable<XVideoVariant>].self, forKey: .variants)) ?? [])
             .compactMap(\.value)
     }

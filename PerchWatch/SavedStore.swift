@@ -160,6 +160,11 @@ final class SavedStore: ObservableObject {
 
     private var checkedFiles = false
 
+    /// What is missing, in words: a dropped connection used to say nothing at all.
+    func problemText(_ post: SavedPost) -> String? {
+        post.problem ?? (isIncomplete(post) ? "Not fully downloaded" : nil)
+    }
+
     private func isGivenUp(_ post: SavedPost) -> Bool {
         post.problem != nil && (post.failedAttempts ?? 0) >= Limit.attempts
     }

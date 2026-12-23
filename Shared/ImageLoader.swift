@@ -314,8 +314,10 @@ final class ImageLoader: @unchecked Sendable {
         // A capped thumbnail (quote, notification: 80–90 pt tall) decodes smaller: the feed
         // size of a tall screenshot is megabytes of the memory cache.
         guard let height else { return base }
-        // Drawn at 250 px at most: X's 680 px file is plenty, also for a tall screenshot.
-        return (media.feedURL, min(base.maxPixel, max(200, Int(height * 2.5))))
+        // X's 680 px file is plenty, also for a tall screenshot. The cap is a height and
+        // `maxPixel` the long side: a wide picture was decoded too small, and looked soft.
+        let long = height * 2.5 * max(1, CGFloat(media.aspectRatio))
+        return (media.feedURL, min(base.maxPixel, max(200, Int(long))))
     }
 
     static func feedImage(for media: XMedia) -> (url: URL, maxPixel: Int) {
@@ -659,10 +661,10 @@ struct RemoteImage: View {
                    // `.cancelled`: the shared download was given up just as this row joined it.
                    ![.cancelled, .timedOut, .networkConnectionLost, .notConnectedToInternet,
                      .cannotConnectToHost, .cannotFindHost, .dnsLookupFailed].contains(u.code) {
-                    failed = true
+                    failed = image == nil       // the feed's copy is on screen: not a failure to show
                     return
                 }
-                if attempt == 2 { failed = true; return }
+                if attempt == 2 { failed = image == nil; return }
                 try? await Task.sleep(nanoseconds: 700_000_000 << UInt64(attempt))
                 if Task.isCancelled { return }
             }

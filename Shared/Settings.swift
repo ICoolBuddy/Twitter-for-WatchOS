@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 import SwiftUI
 import XKit
@@ -178,6 +179,19 @@ enum DraftStore {
 
     static func saveFailed(_ text: String, replyTo: String?, account: String? = DraftStore.account) {
         UserDefaults.standard.set(text, forKey: key(replyTo, account))
+    }
+
+    /// Texts on their way to X right now. The draft is stored before it is sent, so another
+    /// row for the same post took it for a failure and offered to send it a second time.
+    private static var sending: Set<String> = []
+    /// A send ended (the post replied to): rows for that post look at the draft again.
+    static let sendEnded = PassthroughSubject<String, Never>()
+
+    static func isSending(replyTo: String?) -> Bool { sending.contains(key(replyTo, account)) }
+    static func began(replyTo: String?, account: String?) { sending.insert(key(replyTo, account)) }
+    static func ended(replyTo: String?, account: String?) {
+        sending.remove(key(replyTo, account))
+        if let replyTo { sendEnded.send(replyTo) }
     }
 
     static func clear(replyTo: String?, account: String? = DraftStore.account) {

@@ -80,6 +80,7 @@ struct ProfileSheet: View {
             MediaHost()
         }
         .environment(\.loadingGlow, glow)
+        .onReceive(app.posts.notices) { glow.status.say($0) }
         // Like the root's stack: a post opened as one account is not left open as another.
         .onChange(of: app.activeAccountId) { _, _ in path = [] }
         .task {
@@ -132,7 +133,13 @@ struct ProfileContent: View {
     @State private var error: XError?
     @State private var loadingProfile = false
     @State private var loadNumber = 0
-    @State private var started = false
+    /// The account whose answers are on screen: coming back from a post asks nothing again.
+    @State private var loadedFor: String?
+    @State private var wholeBio = false
+    /// Height of the bar with the clock, which the banner lies behind.
+    @State private var topInset: CGFloat = 56
+    @AppStorage(PerchSettings.textScale) private var storedScale = 1.0
+    @AppStorage(PerchSettings.boldText) private var boldText = false
     @State private var configuredFor: String?
     @State private var following = false
     @State private var followers = 0
@@ -142,36 +149,26 @@ struct ProfileContent: View {
     @State private var otherProfile: ProfileTarget?
     @State private var mediaTarget: MediaTarget?
 
-    /// Full display width, so the banner is a true 3:1 strip edge to edge.
-    private var bannerHeight: CGFloat {
-        max(56, WKInterfaceDevice.current().screenBounds.width / 3)
-    }
+    private var textScale: CGFloat { CGFloat(storedScale) }
 
     var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
                 if let u = user {
-                    banner(u)
-                    nameBlock(u)
-                    if !u.bio.isEmpty {
-                        Text(u.bio)
-                            .font(.system(size: 15))
-                            .lineLimit(3)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.top, 4)
-                    }
-                    countsRow(u)
+                    header(u)
                     followButton
+                    if !u.bio.isEmpty { bio(u.bio) }
+                    countsRow(u)
                     PostSeparator().padding(.vertical, 6)
                 } else if loadingProfile {
-                    LoadingArc()
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 30)
+                    Shimmer {
+                        VStack(alignment: .leading, spacing: 10) { ProfileBars(); PostBars() }
+                    }
+                    .padding(.top, 4)
                 }
 
                 if let error, user == nil {
-                    ErrorStateView(error: error) { await start(force: true) }
+                    ErrorStateView(error: error) { await loadProfile() }
                         .padding(.vertical, 8)
                 } else if let error, user != nil {
                     Text(error.localizedDescription)
@@ -185,58 +182,75 @@ struct ProfileContent: View {
             .padding(.horizontal, Metrics.horizontalPadding)
         }
         .background(Color.black)
-        .task(id: app.activeAccountId) { await start(force: started) }
+        .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.top } action: { topInset = $0 }
+        .task(id: app.activeAccountId) { await start() }
         .postPresentation(profile: $otherProfile, media: $mediaTarget)
-        .reportsLoading(loadingProfile || list.isRefreshing || list.phase == .loading)
+        .reportsLoading(loadingProfile)
+        .reportsRefresh(list)
+        .pullToRefresh(isRefreshing: list.isRefreshing) { await refresh() }
         // crown-lab measurement hook (DEBUG only): `probe.profile`.
         .crownProbe("profile")
     }
 
     // MARK: Header
 
-    /// Black 3:1 strip (black when the user has no banner) with the avatar
-    /// overlapping its bottom edge.
-    private func banner(_ u: XUser) -> some View {
-        ZStack(alignment: .bottomLeading) {
-            ZStack {
-                Color.black
-                if let b = u.bannerURL {
-                    RemoteImage(url: b, maxPixel: 450, contentMode: .fill)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    /// Who it is, in the shape of a post's first line. The banner lies behind the clock and the
+    /// title, faded out below them, so no text ever stands on it and none is missed without it.
+    private func header(_ u: XUser) -> some View {
+        HStack(spacing: 8) {
+            Avatar(user: u, size: 44)
+            VStack(alignment: .leading, spacing: 1) {
+                HStack(spacing: 3) {
+                    Text(u.name)
+                        .font(.system(size: 17 * textScale, weight: .bold))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.75)
+                    if u.isVerified {
+                        Image(systemName: "checkmark.seal.fill")
+                            .font(.system(size: 12 * textScale))
+                            .foregroundStyle(.blue)
+                            .accessibilityLabel("Verified")
+                    }
                 }
-            }
-            .frame(maxWidth: .infinity)
-            .frame(height: bannerHeight)
-            .clipped()
-
-            Avatar(user: u, size: 58)
-                .overlay(Circle().stroke(Color.black, lineWidth: 2))
-                .offset(x: 2, y: 29)
-        }
-        .padding(.horizontal, -Metrics.horizontalPadding)
-    }
-
-    private func nameBlock(_ u: XUser) -> some View {
-        VStack(alignment: .leading, spacing: 1) {
-            HStack(spacing: 3) {
-                Text(u.name)
-                    .font(.system(size: 17, weight: .bold))
+                Text("@" + u.screenName)
+                    .font(.system(size: 14 * textScale, weight: boldText ? .semibold : .regular))
+                    .foregroundStyle(.secondary)
                     .lineLimit(1)
-                if u.isVerified {
-                    Image(systemName: "checkmark.seal.fill")
-                        .font(.system(size: 12))
-                        .foregroundStyle(.blue)
-                        .accessibilityLabel("Verified")
-                }
+                    .minimumScaleFactor(0.75)
             }
-            Text("@" + u.screenName)
-                .font(.system(size: 14))
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
+            Spacer(minLength: 0)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        // Room for the lower half of the avatar that overlaps the banner.
-        .padding(.top, 31)
+        .padding(.top, 4)
+        .background(alignment: .top) {
+            if let b = u.bannerURL {
+                RemoteImage(url: b, maxPixel: 450, contentMode: .fill)
+                    .frame(width: WKInterfaceDevice.current().screenBounds.width, height: topInset + 4)
+                    .clipped()
+                    .opacity(0.45)
+                    .mask(LinearGradient(stops: [.init(color: .white, location: 0.6), .init(color: .clear, location: 1)],
+                                         startPoint: .top, endPoint: .bottom))
+                    .offset(y: -topInset)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
+        }
+    }
+
+    /// Three lines; a tap shows the rest.
+    private func bio(_ text: String) -> some View {
+        Text(text)
+            .font(.system(size: 15 * textScale, weight: boldText ? .semibold : .regular))
+            .lineLimit(wholeBio ? nil : 3)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.top, 6)
+            .contentShape(Rectangle())
+            .onTapGesture {
+                guard !SwipeGuard.isActive else { return }
+                withAnimation(.easeOut(duration: 0.2)) { wholeBio.toggle() }
+            }
+            .accessibilityHint(wholeBio ? "Shows less" : "Shows all of it")
     }
 
     private func countsRow(_ u: XUser) -> some View {
@@ -252,14 +266,14 @@ struct ProfileContent: View {
     private func metric(_ n: Int, _ label: String) -> some View {
         VStack(spacing: 0) {
             Text(n.compact)
-                .font(.system(size: 14, weight: .semibold))
+                .font(.system(size: 14 * textScale, weight: .semibold))
                 .lineLimit(1)
                 .minimumScaleFactor(0.7)
             Text(label)
-                .font(.system(size: 11))
+                .font(.system(size: 11 * textScale, weight: boldText ? .semibold : .regular))
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
-                .minimumScaleFactor(0.7)
+                .minimumScaleFactor(0.6)
         }
         .frame(maxWidth: .infinity)
         .multilineTextAlignment(.center)
@@ -270,8 +284,11 @@ struct ProfileContent: View {
         if let u = user, !isSelf {
             Button { toggleFollow(u) } label: {
                 HStack(spacing: 4) {
-                    if followBusy { ProgressView().fixedSize() }
+                    if followBusy { LoadingArc(size: 14) }
                     Text(following ? "Following" : "Follow")
+                        .font(.system(size: 15 * textScale, weight: .semibold))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
                 }
                 .glassWideButton(tint: following ? nil : AccentChoice.current.color)
             }
@@ -304,11 +321,25 @@ struct ProfileContent: View {
 
     // MARK: Loading
 
-    private func start(force: Bool) async {
-        if started && !force { return }
-        started = true
+    private func start() async {
+        if loadedFor == account { return }
         if user == nil, let cached = target.user { apply(cached, epoch: followEpoch) }
         await loadProfile()
+    }
+
+    private var account: String { app.activeAccountId ?? "none" }
+
+    private func refresh() async {
+        async let profile: Void = loadProfile()
+        await list.refresh(merge: true)
+        await profile
+    }
+
+    /// Nothing to do when the posts are there already.
+    private func loadPosts(of userId: String?) async {
+        guard let userId else { return }
+        configurePosts(userId)
+        await list.loadIfNeeded()
     }
 
     private func loadProfile() async {
@@ -316,6 +347,7 @@ struct ProfileContent: View {
         // for an answer, and must neither block the new one nor write over it.
         loadNumber += 1
         let mine = loadNumber
+        let account = self.account
         func isStale() -> Bool { mine != loadNumber || Task.isCancelled }
         loadingProfile = true
         error = nil
@@ -324,11 +356,10 @@ struct ProfileContent: View {
         var cachedUser = await OfflineCache.user(id: target.lookupId)
         if cachedUser == nil { cachedUser = await OfflineCache.user(screenName: target.lookupScreenName) }
         guard !isStale() else { return }
-        if let cached = cachedUser, user == nil || user == target.user {
-            apply(cached, epoch: epoch)
-            configurePosts(cached.id)
-            await list.loadIfNeeded()
-        }
+        if let cached = cachedUser, user == nil || user == target.user { apply(cached, epoch: epoch) }
+        // Beside the profile, not after it: over Bluetooth that was two round trips.
+        let knownId = target.lookupId ?? user?.id
+        async let posts: Void = loadPosts(of: knownId)
         do {
             let client = app.client
             let fresh: XUser?
@@ -343,22 +374,18 @@ struct ProfileContent: View {
             if let fresh {
                 apply(fresh, epoch: epoch)
                 OfflineCache.save(fresh)
-            }
-            if let u = user {
-                configurePosts(u.id)
-                await list.loadIfNeeded()
-            } else if fresh == nil {
+                loadedFor = account
+            } else if user == nil {
                 self.error = .network("No profile to load")
             }
         } catch {
             guard !isStale() else { return }
             // A cached profile + cached posts still make the page usable.
             if user == nil { self.error = XError.from(error) }
-            if let u = user {
-                configurePosts(u.id)
-                await list.loadIfNeeded()
-            }
         }
+        await posts
+        guard !isStale(), knownId == nil else { return }
+        await loadPosts(of: user?.id)
     }
 
     private func apply(_ u: XUser, epoch: Int) {

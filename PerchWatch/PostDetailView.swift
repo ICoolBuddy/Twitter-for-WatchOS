@@ -62,9 +62,9 @@ struct PostDetailView: View {
                 PostSeparator()
 
                 if list.isEmpty, list.isFetching {
-                    LoadingArc()
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 20)
+                    Shimmer {
+                        VStack(spacing: 4) { PostBars(); PostBars() }
+                    }
                 }
 
                 ForEach(list.items) { item in
@@ -83,7 +83,8 @@ struct PostDetailView: View {
             .padding(.horizontal, Metrics.horizontalPadding)
         }
         .background(Color.black)
-        .reportsLoading(list.isRefreshing || list.phase == .loading)
+        .reportsRefresh(list)
+        .pullToRefresh(isRefreshing: list.isRefreshing) { await list.refresh(merge: true) }
         .screenTitle("Post")
         // crown-lab measurement hook (DEBUG only): `probe.post`.
         .crownProbe("post")
@@ -184,7 +185,13 @@ struct PostByIDView: View {
             if let found, !found.isTombstone { tweet = found } else { isGone = true }
         } catch {
             guard !Task.isCancelled, !(error is CancellationError) else { return }
-            self.error = XError.from(error)
+            let e = XError.from(error)
+            // X's answer for a deleted post: "_Missing: No status found with that ID."
+            if case .graphQL(let m) = e, m.contains(where: { $0.contains("No status found") }) {
+                isGone = true
+            } else {
+                self.error = e
+            }
         }
     }
 }
@@ -200,13 +207,18 @@ final class ThreadHead: ObservableObject {
 private struct SaveButton: View {
     let tweet: XTweet
     @ObservedObject private var saved = SavedStore.shared
+    @State private var asksToRemove = false
 
     var body: some View {
         Button(action: SwipeGuard.run {
-            saved.toggle(tweet)
+            // X may not have the post any more: its only copy is not one tap from gone.
+            if saved.isSaved(tweet.id) { asksToRemove = true } else { saved.toggle(tweet) }
         }) {
             Image(systemName: saved.isSaved(tweet.id) ? "arrow.down.circle.fill" : "arrow.down.circle")
         }
         .accessibilityLabel(saved.isSaved(tweet.id) ? "Remove from saved" : "Save for offline")
+        .confirmationDialog("Remove the offline copy?", isPresented: $asksToRemove, titleVisibility: .visible) {
+            Button("Remove", role: .destructive) { saved.remove(tweet.id) }
+        }
     }
 }

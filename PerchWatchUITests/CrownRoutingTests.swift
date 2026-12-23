@@ -382,8 +382,7 @@ final class CrownRoutingTests: XCTestCase {
             // turns the list.
             rotate(times: 10)
             settle()
-            let pill = ["Refreshing", "Updated", "Couldn't update"]
-                .contains { app.staticTexts[$0].exists }
+            let pill = pillVisible
             let middle = read(name) ?? start
             rotate(clockwise: false)
             settle()
@@ -627,7 +626,7 @@ final class CrownRoutingTests: XCTestCase {
             self.rotate(clockwise: false, times: 1, delta: 5)
             let deadline = Date().addingTimeInterval(4)
             while Date() < deadline {
-                if ["Refreshing", "Updated", "Couldn't update"].contains(where: { self.app.staticTexts[$0].exists }) {
+                if self.pillVisible {
                     return .blocked("BUG refreshed after spinning up to the top")
                 }
             }
@@ -644,13 +643,12 @@ final class CrownRoutingTests: XCTestCase {
                 return .blocked("For You is not on screen (\(self.pagerNote()))")
             }
             var crownNote = ""
-            // The status line says the refresh ran ("Refreshing", then "Updated" for
+            // The status line says the refresh ran ("Refreshing", then its result for
             // 1.5 s). It is polled *between* crown turns too: the refresh can fire
             // mid-rotation, long before the rotation finishes.
-            let pill = ["Refreshing", "Updated", "Couldn't update"]
             var seen = false
             func poll() {
-                if !seen { seen = pill.contains { self.app.staticTexts[$0].exists } }
+                if !seen { seen = self.pillVisible }
                 // The app's own count: the fixture refresh is over before a crown turn ends.
                 if !seen, let raw = self.read("feed.forYou")?.raw,
                    let fires = raw.range(of: "fires[1-9]", options: .regularExpression) {
@@ -1413,10 +1411,17 @@ final class CrownRoutingTests: XCTestCase {
 
     // MARK: Launch
 
+    /// The status pill: "Refreshing", then what the refresh brought.
+    private var pillVisible: Bool {
+        app.descendants(matching: .any).matching(identifier: "status.pill").firstMatch.exists
+    }
+
     private func launch(first: String? = nil, extra: [String] = []) {
         let app = XCUIApplication()
         app.launchArguments = ["-PerchFixtures", "YES", "-homeKind", "forYou",
-                               "-crownVariant", Self.variant]
+                               "-crownVariant", Self.variant,
+                               // One crown turn takes about 6 s here, two have to add up.
+                               "-PerchCrownIdle", "8"]
         if let first { app.launchArguments += ["-PerchFixtureFirst", first] }
         app.launchArguments += extra
         let launchedAt = Date()

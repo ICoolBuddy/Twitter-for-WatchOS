@@ -338,7 +338,8 @@ public enum XParser {
             return XVideoVariant(url: u, bitrate: v["bitrate"].int, contentType: v["content_type"].string ?? "")
         }
         return XMedia(id: id, type: type, url: url, width: w, height: h,
-                      altText: m["ext_alt_text"].string, variants: variants)
+                      altText: m["ext_alt_text"].string, variants: variants,
+                      duration: m["video_info"]["duration_millis"].int.map { Double($0) / 1000 })
     }
 
     // MARK: User

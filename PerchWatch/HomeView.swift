@@ -68,6 +68,7 @@ struct HomeView: View {
                 geo.contentOffset.y + geo.contentInsets.top < 60
             } action: { _, atTop in
                 place.atTop = atTop
+                if atTop { list.showWaiting() }
             }
             #if DEBUG
             .overlay(alignment: .topTrailing) {
@@ -85,8 +86,7 @@ struct HomeView: View {
             // The status pill lives on the pager (RootPager), so it stays on screen
             // while the reader swipes between feeds; this screen only owns the
             // pull/crown gesture and the top arrow.
-            .pullToRefresh(isRefreshing: list.isRefreshing, failed: list.error != nil,
-                           showsIndicator: false) {
+            .pullToRefresh(isRefreshing: list.isRefreshing, isPushedList: false) {
                 // Like X: newer posts above the ones already loaded, never a reload.
                 await list.refreshNewer()
                 // One refresh refreshes both timelines (the other is off screen most
@@ -98,7 +98,9 @@ struct HomeView: View {
                     await other?()
                 }
                 // A refresh the reader asked for brings the new posts into view;
-                // animated, and a no-op when the pull already left the list at the top.
+                // animated, and a no-op when the pull already left the list at the top. Not
+                // under a reader who went on reading: the posts wait above (`holdsNewer`).
+                guard place.atTop else { return }
                 withAnimation(reduceMotion ? nil : .easeOut(duration: 0.25)) {
                     proxy.scrollTo(Self.topAnchor, anchor: .top)
                 }
@@ -313,6 +315,8 @@ final class LoadingGlow: ObservableObject {
     @Published private(set) var isOn = false
     /// The pull that comes before a refresh, on the same rim.
     let pull = RimPull()
+    /// The pill at the bottom edge.
+    let status = StatusLine()
     private var sources: Set<UUID> = []
 
     func set(_ source: UUID, loading: Bool) {
@@ -355,6 +359,61 @@ extension View {
     func reportsLoading(_ loading: Bool) -> some View { modifier(ReportsLoading(loading: loading)) }
 }
 
+/// A list's loads on the rim, and what a refresh brought on the pill.
+private struct ReportsRefresh<Item: Identifiable & Hashable>: ViewModifier {
+    @ObservedObject var list: PagedList<Item>
+    /// False for the feed that is off screen: its refresh runs quietly.
+    let isShown: Bool
+    @Environment(\.loadingGlow) private var glow
+    @State private var source = UUID()
+    @State private var visible = false
+    /// This load is on the rim; it stays there when the reader swipes to the other feed.
+    @State private var lit = false
+
+    private var busy: Bool { list.isRefreshing || list.phase == .loading }
+
+    func body(content: Content) -> some View {
+        content
+            .onAppear { visible = true; update() }
+            .onDisappear {
+                visible = false
+                lit = false
+                glow.set(source, loading: false)
+                glow.status.end(nil, by: source)
+            }
+            .onChange(of: busy) { _, _ in update() }
+            .onChange(of: isShown) { _, _ in update() }
+    }
+
+    private func update() {
+        if busy {
+            guard visible, isShown, !lit else { return }
+            lit = true
+            glow.set(source, loading: true)
+            // A first load has its skeletons.
+            if !list.isEmpty { glow.status.begin(by: source) }
+        } else if lit {
+            lit = false
+            glow.set(source, loading: false)
+            glow.status.end(result, by: source)
+        }
+    }
+
+    private var result: StatusLine.Message? {
+        if let error = list.error {
+            if case .network = error { return .offline }
+            return .failed
+        }
+        return list.lastAdded.map { $0 > 0 ? .news($0) : .nothingNew }
+    }
+}
+
+extension View {
+    func reportsRefresh<Item: Identifiable & Hashable>(_ list: PagedList<Item>, isShown: Bool = true) -> some View {
+        modifier(ReportsRefresh(list: list, isShown: isShown))
+    }
+}
+
 /// The one place the rim is drawn: above the navigation stack, fixed to the display. Drawn
 /// inside each screen it slid in and out with that screen (owner, 2026-12-20).
 struct ScreenGlow: View {
@@ -366,6 +425,7 @@ struct ScreenGlow: View {
             // and dimmed its white head (measured: a quarter darker) when drawn over it.
             PullRim(pull: glow.pull)
             EdgeGlow(loading: glow.isOn)
+            RefreshStatus(status: glow.status)
         }
     }
 }
@@ -391,6 +451,8 @@ struct EdgeGlow: View {
     var loading: Bool = false
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// Wrist down: an even, faint line instead of a light frozen half-way.
+    @Environment(\.isLuminanceReduced) private var wristDown
 
     @AppStorage(PerchSettings.accent) private var accentRaw = AccentChoice.blue.rawValue
 
@@ -417,11 +479,11 @@ struct EdgeGlow: View {
     // Paused (no redraws at all) whenever nothing is loading.
     var body: some View {
         let color = (AccentChoice(rawValue: accentRaw) ?? .blue).color
-        TimelineView(.animation(minimumInterval: 1.0 / 30, paused: !loading || reduceMotion)) { context in
+        TimelineView(.animation(minimumInterval: 1.0 / 30, paused: !loading || reduceMotion || wristDown)) { context in
             Color.clear
                 .overlay {
-                    if reduceMotion {
-                        color.opacity(0.7)
+                    if reduceMotion || wristDown {
+                        color.opacity(wristDown ? 0.3 : 0.7)
                     } else {
                         color.opacity(0.22)
                         AngularGradient(stops: Self.light(color), center: .center)

@@ -79,11 +79,13 @@ extension View {
 /// chosen colour. watchOS draws `ProgressView` as a grey disc.
 struct LoadingArc: View {
     var size: CGFloat = 18
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.isLuminanceReduced) private var wristDown
     @AppStorage(PerchSettings.accent) private var accentRaw = AccentChoice.blue.rawValue
 
     var body: some View {
         let color = (AccentChoice(rawValue: accentRaw) ?? .blue).color
-        TimelineView(.animation(minimumInterval: 1.0 / 30)) { context in
+        TimelineView(.animation(minimumInterval: 1.0 / 30, paused: reduceMotion || wristDown)) { context in
             let turn = context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 0.9) / 0.9
             Circle()
                 .trim(from: 0, to: 0.7)

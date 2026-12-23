@@ -19,6 +19,7 @@ struct MenuView: View {
     @State private var postStatus: String?
     /// A post that failed to send, kept so it can be retried without dictating again.
     @State private var failedPost: String?
+    @State private var failedReason: String?
     /// A draft over the limit: retrying cannot succeed, so it is shown as "not sent"
     /// with a Discard action instead of a button that can never work.
     @State private var tooLongMessage: String?
@@ -92,6 +93,8 @@ struct MenuView: View {
                 .accessibilityIdentifier("menu.settings")
             }
         }
+        // Account, Notifications and New post fit on the first screen.
+        .listSectionSpacing(6)
         // No navigationTitle: the root navigation bar only carries the pager's
         // back/hamburger button, and the menu is recognisable by its content.
         // crown-lab measurement hook (DEBUG only): `probe.menu`.
@@ -108,18 +111,17 @@ struct MenuView: View {
             })
         }
         .task(id: app.activeAccountId) {
-            guard !posting else { return }
-            failedPost = nil
-            tooLongMessage = nil
-            if let saved = DraftStore.failed(replyTo: nil) {
-                if let why = TweetText.tooLong(saved) {
-                    tooLongMessage = why
-                } else {
-                    failedPost = saved
-                }
-            }
+            if !posting { loadDraft() }
             await app.refreshBadge()
         }
+    }
+
+    /// The active account's own unsent text.
+    private func loadDraft() {
+        let saved = DraftStore.failed(replyTo: nil)
+        failedReason = nil
+        tooLongMessage = saved.flatMap(TweetText.tooLong)
+        failedPost = tooLongMessage == nil ? saved : nil
     }
 
     /// "New post": the system text input opens directly; the post is sent as
@@ -134,14 +136,16 @@ struct MenuView: View {
         .buttonStyle(.swipeSafeRow)
         .disabled(posting)
         if let failedPost, !posting {
+            Text(failedReason ?? "Post not sent.")
+                .font(.caption2)
+                .foregroundStyle(.orange)
             Button {
                 publish(failedPost)
             } label: {
-                Label("Post failed. Tap to retry", systemImage: "arrow.clockwise")
-                    .font(.caption2)
-                    .foregroundStyle(.orange)
+                Label("Send again", systemImage: "arrow.clockwise").font(.caption2)
             }
             .buttonStyle(.swipeSafeRow)
+            discardButton
         }
         if let tooLongMessage, !posting {
             // The system text input cannot be pre-filled and nothing on the iPhone reads
@@ -149,16 +153,22 @@ struct MenuView: View {
             Text(tooLongMessage)
                 .font(.caption2)
                 .foregroundStyle(.orange)
-            Button {
-                DraftStore.clear(replyTo: nil)
-                self.tooLongMessage = nil
-                postStatus = nil
-            } label: {
-                Label("Discard draft", systemImage: "trash")
-                    .font(.caption2)
-            }
-            .buttonStyle(.swipeSafeRow)
+            discardButton
         }
+    }
+
+    private var discardButton: some View {
+        Button {
+            DraftStore.clear(replyTo: nil)
+            tooLongMessage = nil
+            failedPost = nil
+            failedReason = nil
+            postStatus = nil
+        } label: {
+            Label("Discard draft", systemImage: "trash")
+                .font(.caption2)
+        }
+        .buttonStyle(.swipeSafeRow)
     }
 
     private func publish(_ text: String) {
@@ -175,22 +185,30 @@ struct MenuView: View {
         let account = DraftStore.account
         let client = app.client
         DraftStore.saveFailed(body, replyTo: nil, account: account)   // until it lands
+        failedPost = nil        // it is on its way; after a switch it would be another's
         posting = true
         Task {
             do {
                 _ = try await client.createTweet(text: body, replyTo: nil)
                 Haptics.success()
-                failedPost = nil
                 DraftStore.clear(replyTo: nil, account: account)
                 posting = false
+                if account != DraftStore.account { loadDraft() }
                 postStatus = "Posted"
                 try? await Task.sleep(nanoseconds: 2_000_000_000)
                 postStatus = nil
             } catch {
                 Haptics.failure()
                 posting = false
-                DraftStore.saveFailed(body, replyTo: nil, account: account)
-                if account == DraftStore.account { failedPost = body }
+                let e = XError.from(error)
+                if e.isDuplicatePost { DraftStore.clear(replyTo: nil, account: account) }
+                loadDraft()
+                guard account == DraftStore.account else { return }
+                failedReason = e.sendFailureText
+                guard e.isDuplicatePost else { return }
+                postStatus = "X already has it"
+                try? await Task.sleep(nanoseconds: 2_000_000_000)
+                postStatus = nil
             }
         }
     }

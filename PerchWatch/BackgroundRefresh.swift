@@ -54,6 +54,16 @@ enum BackgroundRefresh {
         // Time can be called while the session is still being read.
         guard app.canBrowse, !expired else { return }
         await withTimeBudget { await refresh() }
+        await publishWhatArrived()
+    }
+
+    /// Cut short: what was fetched before still goes on the face (local files only). The
+    /// app may be suspended as soon as the task is reported as done.
+    @MainActor
+    static func publishWhatArrived() async {
+        guard ComplicationPublisher.isPaused else { return }
+        ComplicationPublisher.isPaused = false
+        await ComplicationPublisher.publish()
     }
 
     @MainActor

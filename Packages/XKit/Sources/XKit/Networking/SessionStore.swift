@@ -32,6 +32,22 @@ public actor XSessionStore {
     /// Watch can never log the iPhone out.
     public private(set) var sessionExpired = false
 
+    /// The Keychain was still locked when the accounts were read (a start before the first
+    /// unlock): "no accounts" is not known, and nothing may be written over them.
+    private var unread = false
+
+    /// Reads the accounts again if the first try came before the first unlock.
+    public func readAgainIfLocked() {
+        guard unread, !keychain.isLocked(account: Self.accountsKey) else { return }
+        unread = false
+        let loaded = Self.loadAccounts(from: keychain)
+        guard accounts.isEmpty, !loaded.accounts.isEmpty else { return }
+        accounts = loaded.accounts
+        activeAccountId = loaded.activeId
+        credentials = activeAccount?.credentials
+        notify(.accounts)
+    }
+
     private static let accountsKey = "x-accounts"
     private static let activeKey = "x-active"
 
@@ -44,6 +60,7 @@ public actor XSessionStore {
         self.accounts = loaded.accounts
         self.activeAccountId = loaded.activeId
         self.credentials = loaded.accounts.first { $0.id == loaded.activeId }?.credentials
+        self.unread = loaded.accounts.isEmpty && keychain.isLocked(account: XSessionStore.accountsKey)
         var cfg = EndpointConfig.bundled
         if let dir = directory, let data = try? Data(contentsOf: dir.appendingPathComponent("endpoints.json")),
            let cached = try? EndpointConfig.decode(data) {
@@ -98,6 +115,7 @@ public actor XSessionStore {
     /// Adds or updates an account and makes it active.
     @discardableResult
     public func upsertAccount(_ c: XCredentials, user: XUser?) -> String {
+        readAgainIfLocked()
         let id = XAccount.id(for: c)
         if let idx = accounts.firstIndex(where: { $0.id == id }) {
             accounts[idx].credentials = c
@@ -137,6 +155,7 @@ public actor XSessionStore {
     /// Replaces the whole list (used by the Watch when the iPhone syncs its accounts).
     /// The current active account is kept when it is still present, else the first wins.
     public func replaceAccounts(_ list: [XAccount]) {
+        readAgainIfLocked()
         // A sync delivers the same list again and again: no Keychain write, no event.
         if list == accounts, (list.isEmpty || activeAccountId != nil) { return }
         accounts = list

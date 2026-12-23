@@ -225,6 +225,15 @@ struct MediaThumb: View {
         #endif
     }
 
+    /// "0:34" on a video, "GIF" on a GIF: they looked the same.
+    private var length: String? {
+        if media.type == .gif { return "GIF" }
+        guard media.type == .video, let seconds = media.duration, seconds > 0 else { return nil }
+        let s = Int(seconds.rounded())
+        return s >= 3600 ? String(format: "%d:%02d:%02d", s / 3600, s / 60 % 60, s % 60)
+            : String(format: "%d:%02d", s / 60, s % 60)
+    }
+
     private var cap: CGFloat? {
         #if os(watchOS)
         // Absurdly tall images (long screenshots) would otherwise be many screens
@@ -273,6 +282,16 @@ struct MediaThumb: View {
                         .foregroundStyle(.white)
                         .shadow(radius: 3)
                         .accessibilityLabel("Video")
+                }
+            }
+            .overlay(alignment: .bottomLeading) {
+                if let length {
+                    Text(length)
+                        .font(.system(size: 11, weight: .semibold).monospacedDigit())
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 5).padding(.vertical, 2)
+                        .background(.black.opacity(0.6), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                        .padding(6)
                 }
             }
             .overlay(alignment: .bottomTrailing) {
@@ -397,6 +416,12 @@ struct PostActionRow: View {
     /// A stored draft over the limit: no retry can succeed, so it is shown as a
     /// discardable "not sent" notice.
     @State private var tooLongMessage: String?
+    /// Why, in X's words when there are any.
+    @State private var failedReason: String?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// Goes up when a tap switches something on: the symbol bounces once. Never for fresh
+    /// data from X.
+    @State private var bounces: [String: Int] = [:]
     /// Replies sent from this row (the count from X lags behind).
     @State private var sentReplies = 0
     /// X's count when the first of them was sent. A refreshed count already has them.
@@ -428,38 +453,32 @@ struct PostActionRow: View {
             .frame(maxWidth: .infinity)
 
             if let failedReply, !sendingReply {
-                Button {
-                    send(failedReply)
-                } label: {
-                    Label("Reply failed. Tap to retry", systemImage: "arrow.clockwise")
+                VStack(spacing: 4) {
+                    Text(failedReason ?? "Reply not sent.")
                         .font(.caption2)
                         .foregroundStyle(.orange)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 6)
-                        .glassPlatter(Capsule())
-                        .tallTarget()
-                        .frame(maxWidth: .infinity)
-                        .contentShape(Rectangle())
+                        .multilineTextAlignment(.center)
+                        .lineLimit(3)
+                    HStack(spacing: 8) {
+                        smallButton("Send again") { send(failedReply) }
+                        smallButton("Discard") {
+                            DraftStore.clear(replyTo: tweet.id)
+                            self.failedReply = nil
+                            failedReason = nil
+                        }
+                    }
                 }
-                .buttonStyle(.swipeSafe)
+                .frame(maxWidth: .infinity)
                 .transition(.opacity)
             } else if let tooLongMessage, !sendingReply {
                 HStack(spacing: 6) {
                     Text(tooLongMessage)
                         .font(.caption2)
                         .foregroundStyle(.orange)
-                    Button {
+                    smallButton("Discard") {
                         DraftStore.clear(replyTo: tweet.id)
                         self.tooLongMessage = nil
-                    } label: {
-                        Text("Discard")
-                            .font(.caption2)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 6)
-                            .glassPlatter(Capsule())
-                            .tallTarget()
                     }
-                    .buttonStyle(.swipeSafe)
                 }
                 .frame(maxWidth: .infinity)
                 .transition(.opacity)
@@ -472,15 +491,41 @@ struct PostActionRow: View {
                     .accessibilityLabel(replyStatus)
             }
         }
-        .onAppear {
-            guard failedReply == nil, tooLongMessage == nil,
-                  let saved = DraftStore.failed(replyTo: tweet.id) else { return }
-            if let why = TweetText.tooLong(saved) {
-                tooLongMessage = why
-            } else {
-                failedReply = saved
-            }
+        .onAppear(perform: loadDraft)
+        // Sent from another row for this post, which is gone: its end is news here.
+        .onReceive(DraftStore.sendEnded) { id in
+            guard id == tweet.id, !sendingReply else { return }
+            replyStatus = nil
+            loadDraft()
         }
+    }
+
+    private func loadDraft() {
+        guard !sendingReply else { return }
+        if DraftStore.isSending(replyTo: tweet.id) {
+            failedReply = nil
+            replyStatus = "Sending…"
+            return
+        }
+        let saved = DraftStore.failed(replyTo: tweet.id)
+        tooLongMessage = saved.flatMap(TweetText.tooLong)
+        failedReply = tooLongMessage == nil ? saved : nil
+    }
+
+    private func smallButton(_ title: String, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.caption2)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .glassPlatter(Capsule())
+                .tallTarget()
+        }
+        .buttonStyle(.swipeSafe)
+    }
+
+    private func bounce(_ name: String, on: Bool) {
+        if on, !reduceMotion { bounces[name, default: 0] += 1 }
     }
 
     @ViewBuilder
@@ -505,9 +550,10 @@ struct PostActionRow: View {
 
     private func repostButton(_ s: PostStateStore.State) -> some View {
         Button {
+            bounce("repost", on: !s.retweeted)
             posts.toggleRetweet(tweet)
         } label: {
-            glyph("arrow.2.squarepath", active: s.retweeted, color: .green, count: s.retweetCount)
+            glyph("arrow.2.squarepath", active: s.retweeted, color: .green, count: s.retweetCount, bounce: bounces["repost"])
         }
         .buttonStyle(.swipeSafe)
         .accessibilityLabel(s.retweeted ? "Undo repost" : "Repost")
@@ -516,9 +562,10 @@ struct PostActionRow: View {
 
     private func likeButton(_ s: PostStateStore.State) -> some View {
         Button {
+            bounce("like", on: !s.liked)
             posts.toggleLike(tweet)
         } label: {
-            glyph(s.liked ? "heart.fill" : "heart", active: s.liked, color: .pink, count: s.likeCount)
+            glyph(s.liked ? "heart.fill" : "heart", active: s.liked, color: .pink, count: s.likeCount, bounce: bounces["like"])
         }
         .buttonStyle(.swipeSafe)
         .accessibilityLabel(s.liked ? "Unlike" : "Like")
@@ -527,21 +574,23 @@ struct PostActionRow: View {
 
     private func bookmarkButton(_ s: PostStateStore.State) -> some View {
         Button {
+            bounce("bookmark", on: !s.bookmarked)
             posts.toggleBookmark(tweet)
         } label: {
-            glyph(s.bookmarked ? "bookmark.fill" : "bookmark", active: s.bookmarked, color: .blue, count: nil)
+            glyph(s.bookmarked ? "bookmark.fill" : "bookmark", active: s.bookmarked, color: .blue, count: nil, bounce: bounces["bookmark"])
         }
         .buttonStyle(.swipeSafe)
         .accessibilityLabel(s.bookmarked ? "Remove bookmark" : "Bookmark")
     }
 
-    private func glyph(_ name: String, active: Bool, color: Color, count: Int?) -> some View {
+    private func glyph(_ name: String, active: Bool, color: Color, count: Int?, bounce: Int? = nil) -> some View {
         // Part of the gap on each side belongs to the button too (sideways only), more of
         // it where there is no number: about 40 pt to hit, with the same gaps to look at.
         let reach: CGFloat = showCounts && (count ?? 0) > 0 ? 8 : 12
         return HStack(spacing: 4) {
             Image(systemName: name)
                 .font(.system(size: 17 * scale))
+                .symbolEffect(.bounce, value: bounce ?? 0)
                 .fixedSize()
                 .frame(height: 19 * scale)
             if showCounts, let count, count > 0 {
@@ -552,6 +601,8 @@ struct PostActionRow: View {
                     .monospacedDigit()
                     .lineLimit(1)
                     .minimumScaleFactor(0.5)
+                    .contentTransition(reduceMotion ? .identity : .numericText(value: Double(count)))
+                    .animation(.easeOut(duration: 0.25), value: count)
             }
         }
         .foregroundStyle(active ? color : Color.secondary)
@@ -567,6 +618,7 @@ struct PostActionRow: View {
         let body = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !body.isEmpty, !sendingReply, let client = posts.client else { return }
         let replyTo = tweet.id
+        guard !DraftStore.isSending(replyTo: replyTo) else { return }
         if let why = TweetText.tooLong(body) {
             replyStatus = nil
             failedReply = nil
@@ -577,6 +629,8 @@ struct PostActionRow: View {
         tooLongMessage = nil
         let account = DraftStore.account
         DraftStore.saveFailed(body, replyTo: replyTo, account: account)   // until it lands
+        DraftStore.began(replyTo: replyTo, account: account)
+        failedReply = nil
         sendingReply = true
         statusToken += 1
         let token = statusToken
@@ -585,9 +639,10 @@ struct PostActionRow: View {
             do {
                 _ = try await client.createTweet(text: body, replyTo: replyTo)
                 Haptics.success()
+                DraftStore.clear(replyTo: replyTo, account: account)
+                DraftStore.ended(replyTo: replyTo, account: account)
                 sendingReply = false
                 failedReply = nil
-                DraftStore.clear(replyTo: replyTo, account: account)
                 if sentReplies == 0 { countBeforeReplies = tweet.replyCount }
                 sentReplies += 1
                 onReplySent?()
@@ -598,12 +653,16 @@ struct PostActionRow: View {
                 }
             } catch {
                 Haptics.failure()
+                let e = XError.from(error)
+                // X has it already: sending it again can never work.
+                if e.isDuplicatePost { DraftStore.clear(replyTo: replyTo, account: account) }
+                DraftStore.ended(replyTo: replyTo, account: account)
                 sendingReply = false
-                // Keep the text: the row turns into a retry button until it works.
-                DraftStore.saveFailed(body, replyTo: replyTo, account: account)
                 withAnimation(.easeOut(duration: 0.15)) {
-                    replyStatus = nil
-                    failedReply = body
+                    replyStatus = e.isDuplicatePost ? "X already has this reply" : nil
+                    failedReason = e.sendFailureText
+                    // Another account is active now: not its text, and not its to send.
+                    if !e.isDuplicatePost, account == DraftStore.account { failedReply = body }
                 }
             }
         }
