@@ -1105,6 +1105,18 @@ final class CrownRoutingTests: XCTestCase {
         XCTFail("S38 keeps its recording")
     }
 
+    /// SHOT10: the feed on a first launch and on two relaunches, which start from stored
+    /// posts. 1.1.3 drew nothing there at first.
+    func test70_relaunchShowsTheFeed() {
+        guard Self.selected("SHOT10") else { return }
+        for i in 0..<3 {
+            launch()
+            shot("120-launch-\(i)")
+            XCTAssertTrue(element("post.open." + FixtureID.photoPost).exists, "launch \(i): the feed is empty")
+            app.terminate()
+        }
+    }
+
     /// SHOT9: what 1.1.3 changed: the pill after a refresh, a like, a refused and an unsent
     /// one, the profile with and without a banner, a video's length, removing a saved post.
     func test69_whatsNewShots() {
