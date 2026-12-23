@@ -40,7 +40,10 @@ endpoints.json     query IDs, feature flags, signer indices; identical copy in X
 - `PagedList` is the one loader for every list. `PostStateStore` holds optimistic like / repost / bookmark with a worker per post and an offline queue.
 - **Media:** photos and GIFs are an overlay (`MediaHost`, at the root and inside the profile sheet), so the feed shows while swiping down; the list underneath is held
   still meanwhile. **Videos are a real `fullScreenCover`**: after closing an overlaid video the crown stayed dead.
-- **Loading:** a screen calls `.reportsLoading(...)`. One fixed light on the rim (`ScreenGlow`, `EdgeGlow`) shows it for the whole app. Never add a spinner or a second glow.
+- **Loading:** a list calls `.reportsRefresh(list)`, anything else `.reportsLoading(...)`. One fixed light on the rim (`ScreenGlow`, `EdgeGlow`) and one pill at the bottom edge (`StatusLine`,
+  `RefreshStatus`) show it for the whole app; the profile sheet has its own pair. Never add a spinner or a second glow. A refused or unsent tap reaches the same pill
+  through `PostStateStore.notices`. First loads use `Shimmer` with bars in the shape of what comes; no `ProgressView`.
+- With the wrist down (`isLuminanceReduced`) rim, shimmer and arc stand still.
 - **Pull to refresh** is custom: watchOS accepts `.refreshable` but draws nothing. Finger and crown have separate thresholds, documented in `PullToRefresh.swift`.
 - `SwipeBack` pops from anywhere on a pushed screen, by state (`Navigator`). `SwipeGuard` and `.swipeSafe` stop a tap that ends a swipe.
 - Buttons that Perch draws use `Glass`; titles use `ScreenTitle` (watchOS ignores tint on `navigationTitle`). Text follows `PerchSettings.textScale` and `boldText`.
@@ -60,6 +63,9 @@ endpoints.json     query IDs, feature flags, signer indices; identical copy in X
 - **WidgetKit:** `configurationDisplayName` and `description` take fixed text only. An interpolated one crashes the whole extension and every complication goes black.
 - Not available: `UIViewRepresentable`, `MagnifyGesture`, `AVAssetImageGenerator`, transparent full-screen covers, opening the keyboard from code (use `TextFieldLink`).
 - `ProgressView` in a capsule draws a big grey disc. `.badge` is iOS only.
+- Never put a container that is empty over the content at the top of a `LazyVStack`: after a relaunch it built no rows and the feed stayed black (2026-12-23). A bare `switch` that ends in
+  `EmptyView` is fine. Fade the scroll view (`appearsSoftly`), not something inside it. SHOT10 checks this.
+- A repeat-forever animation of a gradient did not move; `Shimmer` computes its position from the clock.
 - `.scrollPosition(id:)` is rewritten on every scroll and re-applied on list updates; the feed jumped. Use offsets or `ScrollViewReader`.
 - Do not clip the pager or let it ignore the safe area.
 - The network often runs over the phone's Bluetooth. An app cannot choose Wi-Fi (Apple TN3135). `LinkBudget` decides how far to load ahead.
@@ -99,10 +105,12 @@ Each has a doc comment in `CrownRoutingTests.swift`. Pick the ones the change ca
 - Crown: S1 cold start, S2-S6 pager and menu button, S7-S11 lists and posts, S12 S14 S21 media, S15 S16 profile sheet, S17-S20 S22 S23 menu lists, SP1-SP3 keeping the place
 - Refresh: SR1 crown at the top, SR2 finger, SR3 a spin into the top must not refresh, S38 up and down
 - Back and taps: S24-S29, S31. Watch face taps: S32, S33. Feeds after a switch or return: S34-S37
-- Pictures only: SHOT4 rim, SHOT5 leading buttons, SHOT6 round buttons, SHOT7 settings and complications, SHOT8 loading light
+- Pictures only: SHOT4 rim, SHOT5 leading buttons, SHOT6 round buttons, SHOT7 settings and complications, SHOT8 loading light, SHOT9 everything 1.1.3 changed,
+  SHOT10 the feed after a relaunch (asserts)
+- The workflow says "success" when tests failed. Read the test log, not the run's colour.
 
 Harness: `-PerchFixtures YES` starts the fixture session, `-PerchScreen <name>` opens a screen, `-PerchFixtureFirst <post id>` puts a post on top, `-PerchFixtureDelay`, `-PerchSecondAccount`,
-`-PerchStaleAfter`, `-PerchLink` for the states their names say. `-PerchPullDemo` moves the pull by itself and skips touch handling: it proves the drawing, not the gesture.
+`-PerchStaleAfter`, `-PerchLink`, `-PerchFixtureRefuse refused|offline`, `-PerchFixtureBanner` for the states their names say. `-PerchPullDemo` moves the pull by itself and skips touch handling: it proves the drawing, not the gesture.
 
 Long scrolls under XCUITest can stop with "main thread busy": SwiftUI keeps re-estimating the lazy list's height. It did not happen in 10 of 10 runs without the tool attached.
 
