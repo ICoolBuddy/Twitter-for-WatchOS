@@ -1119,10 +1119,10 @@ final class CrownRoutingTests: XCTestCase {
             shot("113-remove")
         } else { XCTFail("the post did not open") }
         app.terminate()
-        for (name, extra) in [("banner", ["-PerchFixtureBanner", "YES"]), ("plain", [String]()),
+        for (name, extra) in [("banner", ["-PerchFixtureBanner", "YES"]), ("plain", ["-PerchFixtureOther", "YES"]),
                               ("large", ["-PerchFixtureBanner", "YES", "-textScale", "1.3"])] {
-            launch(first: FixtureID.videoPost, extra: extra)
-            if tap("avatar." + FixtureID.videoPost), probe("profile").waitForExistence(timeout: 10) {
+            launch(extra: extra)
+            if tap("avatar." + FixtureID.photoPost, attempts: 1), probe("profile").waitForExistence(timeout: 10) {
                 settle(); settle()
                 shot("114-follow-\(name)")
             } else { XCTFail("no profile: \(name)") }

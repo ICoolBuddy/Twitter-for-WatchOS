@@ -4,6 +4,8 @@ import SwiftUI
 /// together. The light is computed from the clock, like the rim: the repeat-forever
 /// animation used before never moved (measured in the simulator, 2026-12-23).
 struct Shimmer<Bars: View>: View {
+    /// Nothing is on its way any more: grey, without the light.
+    var isStill = false
     @ViewBuilder var bars: Bars
 
     /// Tracked as state: a `body`-time read of `isLowPowerModeEnabled` would not stop a
@@ -15,7 +17,7 @@ struct Shimmer<Bars: View>: View {
     private static var period: Double { 1.4 }
 
     var body: some View {
-        let still = reduceMotion || lowPower || wristDown
+        let still = isStill || reduceMotion || lowPower || wristDown
         // The bars give the size and are the stencil; only the light behind them moves.
         bars
             .opacity(0)
@@ -55,7 +57,8 @@ private struct Bar: View {
 /// A single placeholder (a picture that is still loading).
 struct Skeleton: View {
     var corner: CGFloat = 6
-    var body: some View { Shimmer { Bar(corner: corner) } }
+    var isStill = false
+    var body: some View { Shimmer(isStill: isStill) { Bar(corner: corner) } }
 }
 
 /// Whole-post placeholder: avatar, name/handle lines, text lines and media block. Without a

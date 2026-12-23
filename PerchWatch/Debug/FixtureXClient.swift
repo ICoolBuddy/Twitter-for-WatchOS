@@ -199,7 +199,13 @@ struct FixtureXClient: XClient {
         // `-PerchFixtureBanner YES`: the profile with a banner, taken from the video's still.
         if UserDefaults.standard.bool(forKey: "PerchFixtureBanner") {
             var user = library.home.tweets.map(\.author).first { $0.id == id } ?? library.profileUser
+            user.id = "someone-else"       // Ada is the one logged in: her page has no Follow
             user.bannerURL = library.home.tweets.flatMap(\.media).first { $0.type == .video }?.url
+            return user
+        }
+        if UserDefaults.standard.bool(forKey: "PerchFixtureOther") {
+            var user = library.home.tweets.map(\.author).first { $0.id == id } ?? library.profileUser
+            user.id = "someone-else"
             return user
         }
         if id == library.profileUser.id { return library.profileUser }

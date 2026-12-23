@@ -601,7 +601,7 @@ struct RemoteImage: View {
                 picture(placeholder)
                     .opacity(0.65)
             } else {
-                Skeleton(corner: 0)
+                Skeleton(corner: 0, isStill: failed || url == nil)
                     .overlay {
                         if failed { Image(systemName: "photo").foregroundStyle(.secondary) }
                     }
