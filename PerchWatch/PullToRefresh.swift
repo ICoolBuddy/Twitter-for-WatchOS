@@ -467,8 +467,8 @@ final class StatusLine: ObservableObject {
 
     func say(_ notice: PostStateStore.Notice) {
         switch notice {
-        case .refused(let what): say(.refused(what))
-        case .willSend: say(.willSend)
+        case .refused(let what): say(Message.refused(what))
+        case .willSend: say(Message.willSend)
         }
     }
 
