@@ -19,6 +19,43 @@ final class PhoneScreensTests: PhoneUITestCase {
         }
     }
 
+    /// `SavedFixtures`: the files are made up, a simulator receives none from a Watch.
+    @MainActor
+    func testSavedPage() {
+        checkAllAppearances(prefix: "15-saved", open: "saved", watchLink: "upToDate") { app, label in
+            XCTAssertTrue(waitForAnyText(app, ["still coming from your Watch"], timeout: 15), "\(label): page missing")
+            XCTAssertTrue(waitForAnyText(app, ["first tomatoes"], timeout: 5), "\(label): no post")
+        }
+    }
+
+    @MainActor
+    func testSavedPageActions() {
+        let app = launch(open: "saved", watchLink: "upToDate")
+        let photo = button(app, any: ["Cherry tomatoes ripening on a sunny balcony"])
+        XCTAssertTrue(photo.waitForExistence(timeout: 15), "no photo")
+        photo.tap()
+        XCTAssertTrue(button(app, any: ["Done", "Close"]).waitForExistence(timeout: 10), "the photo did not open")
+        shot("16-saved-photo")
+        button(app, any: ["Done", "Close"]).tap()
+        let more = button(app, any: ["More"])
+        XCTAssertTrue(more.waitForExistence(timeout: 8), "no menu")
+        more.tap()
+        XCTAssertTrue(button(app, any: ["Open on X"]).waitForExistence(timeout: 5), "menu did not open")
+        shot("16-saved-menu", settle: 0.8)
+        button(app, any: ["Remove"]).tap()
+        XCTAssertTrue(waitForAnyText(app, ["Remove this post from your iPhone?"], timeout: 5), "removed without asking")
+        shot("16-saved-remove", settle: 0.8)
+        button(app, any: ["Remove"]).tap()
+        XCTAssertTrue(textContaining(app, ["first tomatoes"]).waitForNonExistence(timeout: 5), "still listed")
+    }
+
+    @MainActor
+    func testSavedPageEmpty() {
+        let app = launch(open: "saved", watchLink: "upToDate", extra: ["-PerchSavedEmpty", "YES"])
+        XCTAssertTrue(waitForAnyText(app, ["Nothing here yet"], timeout: 15), "page missing")
+        shot("17-saved-empty")
+    }
+
     @MainActor
     func testFacePage() {
         checkAllAppearances(prefix: "11-face", open: "face", watchLink: "upToDate") { app, label in

@@ -13,7 +13,7 @@ settings:
   base:
     SWIFT_VERSION: "5.0"
     SWIFT_STRICT_CONCURRENCY: minimal
-    MARKETING_VERSION: "1.1.3"
+    MARKETING_VERSION: "1.1.4"
     CURRENT_PROJECT_VERSION: "1"
     CODE_SIGN_STYLE: Manual
     DEVELOPMENT_TEAM: ""
@@ -63,7 +63,7 @@ targets:
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
       configs:
         Release:
-          EXCLUDED_SOURCE_FILE_NAMES: "PhoneDebug.swift PhoneFixtureClient.swift PhoneFixtures.swift FixtureXClient.swift *_*.json home_timeline.json notifications.json"
+          EXCLUDED_SOURCE_FILE_NAMES: "PhoneDebug.swift SavedFixtures.swift PhoneFixtureClient.swift PhoneFixtures.swift FixtureXClient.swift *_*.json home_timeline.json notifications.json"
   PerchWatch:
     type: application
     platform: watchOS

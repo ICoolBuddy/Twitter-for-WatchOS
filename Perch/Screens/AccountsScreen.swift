@@ -6,6 +6,7 @@ import XKit
 struct AccountsScreen: View {
     @EnvironmentObject private var app: AppModel
     @EnvironmentObject private var sync: PhoneSync
+    @ObservedObject private var saved = SavedCopyStore.shared
     @State private var removing: XAccount?
     @Binding var sheet: PhoneSheet?
     @State private var working = false
@@ -18,7 +19,7 @@ struct AccountsScreen: View {
     /// How far the cards are from the screen's edge; the header lines up with them.
     private var cardInset: CGFloat { max(0, card?.minX ?? 16) }
 
-    enum Page: String, Hashable { case face, privacy, help, debug }
+    enum Page: String, Hashable { case saved, face, privacy, help, debug }
 
     var body: some View {
         NavigationStack(path: $path) {
@@ -53,6 +54,14 @@ struct AccountsScreen: View {
                 .listSectionSpacing(28)
 
                 Section {
+                    NavigationLink(value: Page.saved) {
+                        LabeledContent("Saved posts") {
+                            if !saved.posts.isEmpty { Text(saved.posts.count, format: .number) }
+                        }
+                    }
+                }
+
+                Section {
                     NavigationLink("Perch on your watch face", value: Page.face)
                     NavigationLink("Where your login is kept", value: Page.privacy)
                     NavigationLink("Something not working?", value: Page.help)
@@ -77,6 +86,7 @@ struct AccountsScreen: View {
             .toolbarVisibility(.hidden, for: .navigationBar)
             .navigationDestination(for: Page.self) { page in
                 switch page {
+                case .saved: SavedPage()
                 case .face: WatchFacePage()
                 case .privacy: PrivacyPage()
                 case .help: HelpPage()

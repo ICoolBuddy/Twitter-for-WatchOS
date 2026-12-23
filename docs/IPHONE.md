@@ -1,6 +1,7 @@
 # Perch for iPhone
 
-It connects X accounts to the Watch. It is not an X client: no feeds, no posting (owner, 2026-12-20).
+It connects X accounts to the Watch. It is not an X client: no feeds, no posting (owner, 2026-12-20). The one thing to read here is the copy of the
+posts saved on the Watch (owner, 2026-12-23): files only, nothing is loaded from X.
 
 ## Look
 - One flat sky (`Theme.sky`), system lists, system text styles. No gradients, no cards of our own, no icon rows, no numbered circles.
@@ -14,4 +15,4 @@ Short, plain, sentence case. Never claim what was not confirmed: "ready" needs t
 Endpoint, key, token and the like appear on the Debug page only.
 
 ## Screens
-Welcome (log in, paste cookies, where the login is kept) · Accounts (status, accounts, add) · Watch face · Your login · Something not working? → Debug.
+Welcome (log in, paste cookies, where the login is kept) · Accounts (status, accounts, add) · Saved posts · Watch face · Your login · Something not working? → Debug.

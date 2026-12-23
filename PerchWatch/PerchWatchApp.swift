@@ -86,6 +86,7 @@ struct PerchWatchApp: App {
                 }
                 Task { await app.posts.flush(client: app.client) }
                 SavedStore.shared.resumeIncomplete()
+                SavedSender.shared.resume()
             // The decoded images stay: clearing them on every wrist-down made the feed
             // blink grey on every wrist-up. The cache is bounded (24 MB) and NSCache
             // empties itself under memory pressure.

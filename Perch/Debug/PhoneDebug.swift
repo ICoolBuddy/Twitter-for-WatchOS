@@ -10,7 +10,8 @@ import XKit
 ///   -PerchFixtures YES        install the fixture session (required for logged-in screens)
 ///   -PerchLoggedOut YES       never install fixtures (Welcome flow)
 ///   -PerchState <state>       normal | empty | offline | rateLimited | slow | expired
-///   -PerchOpen <page>         face | privacy | help | debug
+///   -PerchOpen <page>         saved | face | privacy | help | debug
+///   -PerchSavedEmpty YES      no saved posts
 ///   -PerchAppearance light|dark   force `.preferredColorScheme` (xcodebuild ignores
 ///                                 `XCUIDevice.shared.appearance`; see the report)
 ///   -PerchWatchLink <state>   unsupported | noWatch | appNotInstalled | waiting | upToDate
@@ -59,6 +60,7 @@ enum PhoneDebug {
         let library = PhoneFixtureLibrary.standard
         let client = PhoneFixtureClient(library: library, state: state)
         AppModel.shared.installDebugSession(client: client, viewer: library.viewer)
+        SavedFixtures.install(library)
     }
 }
 #endif

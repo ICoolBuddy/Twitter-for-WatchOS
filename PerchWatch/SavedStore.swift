@@ -10,58 +10,7 @@ import XKit
 /// (a plain Task while the app runs) and appear as they land.
 @MainActor
 final class SavedStore: ObservableObject {
-    struct SavedPost: Codable, Identifiable, Hashable {
-        var tweet: XTweet
-        var savedAt: Date
-        var avatarFile: String?
-        /// Parallel to `tweet.displayed.media`; "" for the first video or GIF, which is
-        /// `videoFile`. A second one has its file here.
-        var mediaFiles: [String]
-        var videoFile: String?
-        /// A still of the video, so the row has a thumbnail with no network. "" = X no
-        /// longer has it: not asked for again.
-        var posterFile: String?
-        /// Attachment downloads that already failed: a post whose media is gone
-        /// (404/403) stops re-downloading on every launch after a few tries.
-        var failedAttempts: Int?
-        /// Why an attachment is missing (gone, too large, no room); shown in the row.
-        var problem: String?
-
-        var id: String { tweet.id }
-
-        init(tweet: XTweet, savedAt: Date, avatarFile: String? = nil,
-             mediaFiles: [String] = [], videoFile: String? = nil, posterFile: String? = nil,
-             failedAttempts: Int? = nil, problem: String? = nil) {
-            self.tweet = tweet
-            self.savedAt = savedAt
-            self.avatarFile = avatarFile
-            self.mediaFiles = mediaFiles
-            self.videoFile = videoFile
-            self.posterFile = posterFile
-            self.failedAttempts = failedAttempts
-            self.problem = problem
-        }
-
-        private enum CodingKeys: String, CodingKey {
-            case tweet, savedAt, avatarFile, mediaFiles, videoFile, posterFile, failedAttempts, problem
-        }
-
-        /// Tolerant decode, on purpose. A field added later (`mediaFiles`) is not in an
-        /// older entry; with the synthesised decoder that made the *whole entry*
-        /// unreadable, and with every entry unreadable the list came back empty — the
-        /// reader saw "all saved posts are gone" and a cold boot changed nothing.
-        init(from decoder: Decoder) throws {
-            let c = try decoder.container(keyedBy: CodingKeys.self)
-            tweet = try c.decode(XTweet.self, forKey: .tweet)
-            savedAt = (try? c.decode(Date.self, forKey: .savedAt)) ?? .distantPast
-            avatarFile = try? c.decodeIfPresent(String.self, forKey: .avatarFile)
-            mediaFiles = (try? c.decode([String].self, forKey: .mediaFiles)) ?? []
-            videoFile = try? c.decodeIfPresent(String.self, forKey: .videoFile)
-            posterFile = try? c.decodeIfPresent(String.self, forKey: .posterFile)
-            failedAttempts = try? c.decodeIfPresent(Int.self, forKey: .failedAttempts)
-            problem = try? c.decodeIfPresent(String.self, forKey: .problem)
-        }
-    }
+    typealias SavedPost = XKit.SavedPost
 
     /// One named constant each (the Watch shares its storage with everything else).
     private enum Limit {
@@ -181,26 +130,10 @@ final class SavedStore: ObservableObject {
         if post.mediaFiles.count != media.count { return true }
         for (i, m) in media.enumerated() where m.type == .photo && post.mediaFiles[i].isEmpty { return true }
         for (i, m) in media.enumerated() where m.type != .photo {
-            if videoName(post, index: i) == nil { return true }
+            if post.file(at: i) == nil { return true }
         }
         return false
     }
-
-    /// The video or GIF of one attachment: the first has its own field, a further one is in
-    /// `mediaFiles`.
-    private func videoName(_ post: SavedPost, index: Int) -> String? {
-        let media = post.tweet.displayed.media
-        let name = index == media.firstIndex(where: { $0.type != .photo }) ? post.videoFile : photoFile(post, index: index)
-        return name?.isEmpty == false ? name : nil
-    }
-
-    /// Its still. A further video's is optional, so it is only a file name.
-    private func posterName(_ post: SavedPost, index: Int) -> String? {
-        let media = post.tweet.displayed.media
-        let name = index == media.firstIndex(where: { $0.type != .photo }) ? post.posterFile : Self.poster(post.id, index)
-        return name?.isEmpty == false ? name : nil
-    }
-    private static func poster(_ id: String, _ index: Int) -> String { "poster-\(id)-\(index).jpg" }
 
     /// Every file a post may have in the folder, each once. Also the ones not written down
     /// yet: a save that was killed half-way left them behind for good.
@@ -208,7 +141,7 @@ final class SavedStore: ObservableObject {
         var names = Set([post.avatarFile, post.videoFile, post.posterFile].compactMap { $0 } + post.mediaFiles)
         names.formUnion(["avatar-\(post.id).jpg", "video-\(post.id).mp4", "poster-\(post.id).jpg"])
         for i in post.tweet.displayed.media.indices {
-            names.formUnion(["img-\(post.id)-\(i).jpg", "video-\(post.id)-\(i).mp4", Self.poster(post.id, i)])
+            names.formUnion(["img-\(post.id)-\(i).jpg", "video-\(post.id)-\(i).mp4", SavedPost.poster(post.id, i)])
         }
         names.remove("")
         return Array(names)
@@ -233,10 +166,10 @@ final class SavedStore: ObservableObject {
         let media = post.tweet.displayed.media
         guard media.indices.contains(index) else { return nil }
         if media[index].type == .photo {
-            return fileURL(photoFile(post, index: index)).map { SavedCopy(file: $0) }
+            return fileURL(post.file(at: index)).map { SavedCopy(file: $0) }
         }
-        return fileURL(videoName(post, index: index)).map {
-            SavedCopy(file: $0, poster: fileURL(posterName(post, index: index)))
+        return fileURL(post.file(at: index)).map {
+            SavedCopy(file: $0, poster: fileURL(post.poster(at: index)))
         }
     }
 
@@ -260,11 +193,11 @@ final class SavedStore: ObservableObject {
         if media.indices.contains(index), media[index].type != .photo {
             // A video has no photo at its index: its saved still is the thumbnail,
             // so the row looks like a feed row even with no connection.
-            guard let poster = posterName(post, index: index) else { return nil }
+            guard let poster = post.poster(at: index) else { return nil }
             // Only a second video in one post (rare) has to be looked for on disk.
             return poster == post.posterFile ? directory.appendingPathComponent(poster) : fileURL(poster)
         }
-        guard let name = photoFile(post, index: index) else { return nil }
+        guard let name = post.file(at: index) else { return nil }
         return directory.appendingPathComponent(name)
     }
 
@@ -273,10 +206,19 @@ final class SavedStore: ObservableObject {
         Set(items.flatMap(\.tweets).map(\.displayed.id).filter { localPhoto(tweetID: $0, index: 0) != nil })
     }
 
-    func photoFile(_ post: SavedPost, index: Int) -> String? {
-        guard post.mediaFiles.indices.contains(index) else { return nil }
-        let name = post.mediaFiles[index]
-        return name.isEmpty ? nil : name
+    // MARK: The iPhone's copy
+
+    /// Removed by hand: the iPhone drops only these. A list that is merely shorter (a new
+    /// Watch, an unreadable file) must not empty its copy.
+    private(set) var removedIDs: [String] {
+        get { UserDefaults.standard.stringArray(forKey: "perch.saved.removed") ?? [] }
+        set { UserDefaults.standard.set(newValue, forKey: "perch.saved.removed") }
+    }
+
+    /// The files the iPhone asked for that belong to a saved post and are here.
+    func filesToCopy(_ names: [String]) -> [URL] {
+        let known = items.reduce(into: Set<String>()) { $0.formUnion($1.possibleFiles) }
+        return names.filter { known.contains($0) }.compactMap { fileURL($0) }
     }
 
     // MARK: Save / remove
@@ -301,6 +243,7 @@ final class SavedStore: ObservableObject {
             try? FileManager.default.removeItem(at: directory.appendingPathComponent(name))
         }
         if items.isEmpty { loadedCount = 0 }
+        removedIDs = Array((removedIDs.filter { $0 != id } + [id]).suffix(1000))
         persist()
     }
 
@@ -308,6 +251,7 @@ final class SavedStore: ObservableObject {
         let initial = SavedPost(tweet: tweet, savedAt: Date(), avatarFile: nil, mediaFiles: [], videoFile: nil)
         // Text is available offline right away; attachments follow.
         items.insert(initial, at: 0)
+        removedIDs.removeAll { $0 == tweet.id }
         persist()
         download(initial)
     }
@@ -381,7 +325,7 @@ final class SavedStore: ObservableObject {
                 var name: String?
                 if let url { name = await get(url, "video-\(tweet.id)-\(index).mp4", maxBytes: Limit.videoBytes) }
                 files.append(name ?? "")
-                if name != nil { _ = await still(media.feedURL, Self.poster(tweet.id, index)) }
+                if name != nil { _ = await still(media.feedURL, SavedPost.poster(tweet.id, index)) }
             } else {
                 files.append("")
                 if working.videoFile == nil,
@@ -584,6 +528,7 @@ final class SavedStore: ObservableObject {
         // "all saved posts are gone"). Only an explicit removal of the last post may
         // write an empty index (remove() clears `loadedCount` for that).
         if unread || (items.isEmpty && loadedCount > 0) { return }
+        SavedSender.shared.changed()
         let snapshot = items
         let url = indexURL
         DiskWriter.queue.async {

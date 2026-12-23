@@ -90,6 +90,10 @@ endpoints.json     query IDs, feature flags, signer indices; identical copy in X
 The iPhone logs in through x.com in a non-persistent web view, or from pasted cookies. `PhoneSync` sends accounts, endpoints and signing material over WatchConnectivity; payloads carry
 `origin` and a rising `seq`, and `WatchSync` applies only newer ones and acknowledges them. After that the Watch talks to X alone. Logging out travels both ways and must survive a closed link.
 
+Saved posts are copied one way, Watch to iPhone: `SavedSender` sends its list as a file (only when its digest changed), `SavedCopyStore` answers with the file names it lacks,
+and those follow. The rules are in `SavedCopies` (XKit, tested): a post leaves the iPhone only when it was removed by hand, because a reinstalled Watch has an empty list. Simulators
+do not deliver files between the two, so the transfer itself can only be tested on real devices.
+
 ## CI
 | Workflow | Starts | Takes | Notes |
 |---|---|---|---|

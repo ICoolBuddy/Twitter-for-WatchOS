@@ -13,6 +13,9 @@ struct PerchApp: App {
         #if DEBUG
         PhoneDebug.install()
         #endif
+        // Here, not when a view appears: the Watch also wakes the app in the background,
+        // where there is none, and what it brings needs somebody to receive it.
+        PhoneSync.shared.start()
     }
 
     var body: some Scene {
@@ -21,12 +24,12 @@ struct PerchApp: App {
                 .environmentObject(app)
                 .environmentObject(sync)
                 .environmentObject(toasts)
-                .onAppear { sync.start() }
         }
         .onChange(of: scenePhase) { _, phase in
             guard phase == .active else { return }
             Task {
                 sync.refreshLinkState()
+                SavedCopyStore.shared.askForMissing()
                 // Likes tapped offline in an older version, which still had feeds, go out.
                 await app.posts.flush(client: app.client)
                 RetiredFeeds.cleanUp()

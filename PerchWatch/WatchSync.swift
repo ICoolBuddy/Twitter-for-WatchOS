@@ -148,6 +148,7 @@ final class WatchSync: NSObject, ObservableObject, SyncChannel {
     }
 
     fileprivate func receive(_ dict: [String: Any]) {
+        if SavedSender.shared.handle(dict) { return }
         guard let data = dict[SyncPayload.key] as? Data else { return }
         lastPayloadBytes = data.count
         guard let p = try? SyncPayload.decode(data) else {
@@ -258,6 +259,15 @@ final class WatchSync: NSObject, ObservableObject, SyncChannel {
 }
 
 extension WatchSync: WCSessionDelegate {
+    nonisolated func session(_ session: WCSession, didFinish fileTransfer: WCSessionFileTransfer, error: Error?) {
+        // A picture stays where it is; the list was written for this transfer.
+        guard fileTransfer.file.metadata?[SavedSender.key] as? String == "list",
+              let digest = fileTransfer.file.metadata?["digest"] as? String else { return }
+        try? FileManager.default.removeItem(at: fileTransfer.file.fileURL)
+        let isDelivered = error == nil
+        Task { @MainActor in SavedSender.shared.finished(list: digest, delivered: isDelivered) }
+    }
+
     nonisolated func session(_ session: WCSession, activationDidCompleteWith activationState: WCSessionActivationState, error: Error?) {
         let box = MessageBox(session.receivedApplicationContext)
         Task { @MainActor in
@@ -265,6 +275,7 @@ extension WatchSync: WCSessionDelegate {
                 self.status = .unavailable("Inactive")
                 return
             }
+            SavedSender.shared.resume()
             if self.logoutWaiting {
                 self.sendLogout()
             } else if !box.value.isEmpty {

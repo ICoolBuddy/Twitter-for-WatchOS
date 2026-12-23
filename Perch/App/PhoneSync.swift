@@ -451,12 +451,20 @@ final class PhoneSync: NSObject, ObservableObject, SyncChannel {
 }
 
 extension PhoneSync: WCSessionDelegate {
+    /// A saved post's file, or the list of them.
+    nonisolated func session(_ session: WCSession, didReceive file: WCSessionFile) {
+        guard let kind = file.metadata?["saved"] as? String, let own = SavedCopyStore.takeOver(file.fileURL) else { return }
+        let name = file.metadata?["name"] as? String
+        Task { @MainActor in SavedCopyStore.shared.received(own, kind: kind, name: name) }
+    }
+
     nonisolated func session(_ session: WCSession, activationDidCompleteWith activationState: WCSessionActivationState, error: Error?) {
         Task { @MainActor in
             self.activationSettled = true
             self.refreshLinkState()
             if activationState == .activated {
                 self.sendCurrentState()
+                SavedCopyStore.shared.askForMissing()
             } else {
                 self.status = .unavailable("Inactive: \(error?.localizedDescription ?? "")")
             }
@@ -475,7 +483,10 @@ extension PhoneSync: WCSessionDelegate {
     nonisolated func sessionWatchStateDidChange(_ session: WCSession) {
         Task { @MainActor in
             self.refreshLinkState()
-            if session.isWatchAppInstalled { self.sendCurrentState() }
+            if session.isWatchAppInstalled {
+                self.sendCurrentState()
+                SavedCopyStore.shared.askForMissing()
+            }
         }
     }
 
