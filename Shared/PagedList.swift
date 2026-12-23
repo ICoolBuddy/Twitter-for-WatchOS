@@ -68,6 +68,9 @@ final class PagedList<Item: Identifiable & Hashable>: ObservableObject {
     var onPage: (([Item]) -> Void)?
     /// Optional row filter (timeline filler); applied to every incoming page.
     var skip: ((Item) -> Bool)?
+    /// In order of time (Following): a first page that shares nothing with the stored list
+    /// left a gap between the two.
+    var isChronological = false
     /// Fetches the posts *newer* than a top cursor (home feeds: X's pull-to-refresh).
     /// When set, `refreshNewer()` uses it instead of reloading the first page.
     var topFetch: ((String) async throws -> Page)?
@@ -162,7 +165,11 @@ final class PagedList<Item: Identifiable & Hashable>: ObservableObject {
             // *new* posts, so paging from it would only return posts that are
             // already on screen (and used to end the infinite scroll).
             let keepCursor = merge && !items.isEmpty && cursor != nil
-            if merge, !items.isEmpty {
+            // By time, and nothing in common with what is shown: there are posts in between.
+            // They would only arrive below the old ones, so the list begins anew.
+            let known = Set(items.map(\.id))
+            let hasGap = isChronological && cursor == nil && !fresh.isEmpty && !fresh.contains { known.contains($0.id) }
+            if merge, !items.isEmpty, !hasGap {
                 items = merged(items, with: fresh)
             } else {
                 items = fresh

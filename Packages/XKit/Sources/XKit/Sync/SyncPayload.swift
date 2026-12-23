@@ -96,7 +96,7 @@ public struct SyncPayload: Codable, Sendable, Equatable {
             // iPhone must not replace it.
             if let material {
                 let own = await store.material
-                if own == nil || own!.fetchedAt < material.fetchedAt { await store.setMaterial(material) }
+                if material.replaces(own) { await store.setMaterial(material) }
             }
             if remoteOverrideIsAuthoritative == true {
                 await store.setRemoteOverrideURL(remoteOverrideURL.flatMap(URL.init(string:)))

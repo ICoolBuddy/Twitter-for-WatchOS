@@ -11,6 +11,8 @@ enum UnreadAlerts {
     private static let identifier = "perch.unread"
     /// The count the last alert (or the last look at the list) was about.
     private static let lastKey = "perch.alerts.lastCount"
+    /// Whose count that was: another account's says nothing about this one.
+    private static let lastAccountKey = "perch.alerts.lastAccount"
 
     static var isEnabled: Bool { UserDefaults.standard.bool(forKey: enabledKey) }
 
@@ -21,10 +23,14 @@ enum UnreadAlerts {
 
     /// After a background refresh. Alerts only when the count went up since the last time,
     /// and never while the app is on screen. Nothing is marked as seen on X.
-    static func update(unread: Int) async {
+    /// Only with an answer from X: a failed check stored 0, and the next one alerted again.
+    static func update(unread: Int, account: String?) async {
         let defaults = UserDefaults.standard
-        let last = defaults.integer(forKey: lastKey)
+        // No account noted yet = the count is from before the update.
+        let noted = defaults.string(forKey: lastAccountKey)
+        let last = noted == nil || noted == account ? defaults.integer(forKey: lastKey) : 0
         defaults.set(unread, forKey: lastKey)
+        defaults.set(account, forKey: lastAccountKey)
         guard isEnabled, unread > last, WKApplication.shared().applicationState != .active else { return }
         let content = UNMutableNotificationContent()
         content.title = "Perch"

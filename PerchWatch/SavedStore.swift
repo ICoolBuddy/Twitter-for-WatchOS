@@ -98,6 +98,9 @@ final class SavedStore: ObservableObject {
     /// How many entries the index had when it was loaded. An empty in-memory list after
     /// a failed/corrupt load must never be written over a non-empty file.
     private var loadedCount = 0
+    /// The index is on disk but could not be read (a start before the Watch was unlocked):
+    /// nothing may be written over it until it has been.
+    private var unread = false
 
     let directory: URL
     private var indexURL: URL { directory.appendingPathComponent("saved.json") }
@@ -117,6 +120,7 @@ final class SavedStore: ObservableObject {
     /// one post at a time (the Watch link is shared with the feed), unless they already
     /// failed for good.
     func resumeIncomplete() {
+        readAgain()
         guard !resuming else { return }
         forgetMissingFiles()
         let pending = items.filter { (isIncomplete($0) || needsPoster($0)) && !isGivenUp($0) }
@@ -193,10 +197,16 @@ final class SavedStore: ObservableObject {
     }
     private static func poster(_ id: String, _ index: Int) -> String { "poster-\(id)-\(index).jpg" }
 
-    /// Every file a post may have in the folder.
+    /// Every file a post may have in the folder, each once. Also the ones not written down
+    /// yet: a save that was killed half-way left them behind for good.
     private func fileNames(_ post: SavedPost) -> [String] {
-        ([post.avatarFile, post.videoFile, post.posterFile].compactMap { $0 } + post.mediaFiles
-            + post.tweet.displayed.media.indices.map { Self.poster(post.id, $0) }).filter { !$0.isEmpty }
+        var names = Set([post.avatarFile, post.videoFile, post.posterFile].compactMap { $0 } + post.mediaFiles)
+        names.formUnion(["avatar-\(post.id).jpg", "video-\(post.id).mp4", "poster-\(post.id).jpg"])
+        for i in post.tweet.displayed.media.indices {
+            names.formUnion(["img-\(post.id)-\(i).jpg", "video-\(post.id)-\(i).mp4", Self.poster(post.id, i)])
+        }
+        names.remove("")
+        return Array(names)
     }
 
     // MARK: Queries
@@ -267,6 +277,7 @@ final class SavedStore: ObservableObject {
     // MARK: Save / remove
 
     func toggle(_ tweet: XTweet) {
+        readAgain()
         if isSaved(tweet.id) {
             remove(tweet.id)
         } else {
@@ -281,6 +292,7 @@ final class SavedStore: ObservableObject {
         downloads.removeValue(forKey: id)?.task.cancel()
         saving.remove(id)
         for name in fileNames(post) {
+            partial[name] = nil
             try? FileManager.default.removeItem(at: directory.appendingPathComponent(name))
         }
         if items.isEmpty { loadedCount = 0 }
@@ -439,7 +451,7 @@ final class SavedStore: ObservableObject {
                 throw SaveError.tooBig
             }
         }
-        let (temporary, response) = try await URLSession.shared.download(from: url)
+        let (temporary, response) = try await pull(url, as: name)
         defer { try? FileManager.default.removeItem(at: temporary) }
         if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
             throw SaveError.http(http.statusCode)
@@ -451,6 +463,22 @@ final class SavedStore: ObservableObject {
         try? FileManager.default.removeItem(at: destination)
         try FileManager.default.moveItem(at: temporary, to: destination)
         return name
+    }
+
+    /// What an interrupted download had already received, by file name: a long video over
+    /// Bluetooth began again from zero each time the wrist went down.
+    private var partial: [String: Data] = [:]
+
+    private func pull(_ url: URL, as name: String) async throws -> (URL, URLResponse) {
+        do {
+            if let received = partial.removeValue(forKey: name) {
+                return try await URLSession.shared.download(resumeFrom: received)
+            }
+            return try await URLSession.shared.download(from: url)
+        } catch {
+            if let received = (error as? URLError)?.downloadTaskResumeData { partial[name] = received }
+            throw error
+        }
     }
 
     /// The budget for everything in `PerchSaved` (for the usage line).
@@ -493,8 +521,28 @@ final class SavedStore: ObservableObject {
 
     // MARK: Index
 
+    /// The index could not be read at launch: read it now, below what was saved meanwhile.
+    private func readAgain() {
+        guard unread else { return }
+        let added = items
+        load()
+        guard !unread else { return }
+        let stored = Set(items.map(\.id))
+        items = added.filter { !stored.contains($0.id) } + items
+        if !added.isEmpty { persist() }
+    }
+
     private func load() {
-        guard let data = try? Data(contentsOf: indexURL), !data.isEmpty else { return }
+        let data: Data
+        do {
+            data = try Data(contentsOf: indexURL)
+        } catch {
+            // No file: nothing was ever saved. Any other reason: the posts are still there.
+            unread = (error as? CocoaError)?.code != .fileReadNoSuchFile
+            return
+        }
+        unread = false
+        guard !data.isEmpty else { return }
         do {
             items = try JSONDecoder().decode([SavedPost].self, from: data)
             loadedCount = items.count
@@ -530,7 +578,7 @@ final class SavedStore: ObservableObject {
         // would turn a decode problem into permanent data loss (what the reader saw as
         // "all saved posts are gone"). Only an explicit removal of the last post may
         // write an empty index (remove() clears `loadedCount` for that).
-        if items.isEmpty, loadedCount > 0 { return }
+        if unread || (items.isEmpty && loadedCount > 0) { return }
         let snapshot = items
         let url = indexURL
         DiskWriter.queue.async {

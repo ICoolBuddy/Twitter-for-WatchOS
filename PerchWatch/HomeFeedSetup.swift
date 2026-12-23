@@ -52,6 +52,7 @@ struct HomeFeedSetup {
         // Both feeds stay alive in the pager: only the one on screen loads pictures.
         list.keepPicturesReady(while: { visibility.isActive })
         list.skip = { $0.isFiller }
+        list.isChronological = kind == .following
     }
 
     /// The cached posts, read off the main thread. Scope and configuration are taken

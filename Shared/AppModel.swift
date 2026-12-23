@@ -62,6 +62,8 @@ final class AppModel: ObservableObject {
     /// Bumped when the notifications were marked as seen.
     /// The account an unread count is being asked for right now.
     private var badgeRequest: String?
+    /// Watch: the unread count the face shows for this account.
+    var storedUnread: ((String) -> Int)?
     private var badgeStamp = 0
     /// Never poll X more often than this in the background.
     static let pollInterval: TimeInterval = 15 * 60
@@ -128,8 +130,12 @@ final class AppModel: ObservableObject {
         let newActive = await store.activeAccountId
         if activeAccountId != newActive {
             activeAccountId = newActive
+            // In the same step: a client acts for one account only.
+            rebuildClient()
             // The badge belongs to the account, not the device.
-            badge = XBadgeCounts(notifications: 0, dms: 0)
+            // Until X answers, the count the watch face already shows for this account: a
+            // relaunch in the background used to write "Nothing new" over it.
+            badge = XBadgeCounts(notifications: newActive.flatMap { storedUnread?($0) } ?? 0, dms: 0)
             lastBadgeFetch = .distantPast
         }
         // Offline taps are queued per account: only the active one's replay, and the
@@ -160,12 +166,13 @@ final class AppModel: ObservableObject {
         if materialSummary != summary { materialSummary = summary }
     }
 
-    private static func makeClient(store: XSessionStore, provider: TransactionMaterialProvider) -> XClient {
-        LiveXClient(store: store, refreshMaterial: { try await provider.material(force: true) })
+    private static func makeClient(store: XSessionStore, account: String? = nil,
+                                   provider: TransactionMaterialProvider) -> XClient {
+        LiveXClient(store: store, account: account, refreshMaterial: { try await provider.material(force: true) })
     }
 
     private func rebuildClient() {
-        client = Self.makeClient(store: store, provider: materialProvider)
+        client = Self.makeClient(store: store, account: activeAccountId, provider: materialProvider)
         posts.attach(client)
         setViewer(nil, for: nil)
     }
@@ -285,10 +292,7 @@ final class AppModel: ObservableObject {
         }
         #endif
         await store.setActiveAccount(id)
-        badge = XBadgeCounts(notifications: 0, dms: 0)
-        lastBadgeFetch = .distantPast
-        posts.reset()
-        rebuildClient()
+        // The client, the badge and the taps still on their way change hands there.
         await reloadState()
     }
 
@@ -299,8 +303,6 @@ final class AppModel: ObservableObject {
         if wasActive {
             badge = XBadgeCounts(notifications: 0, dms: 0)
             lastBadgeFetch = .distantPast
-            posts.reset()
-            rebuildClient()
         }
         await reloadState()
         // The last one removed is a logout: the Watch is told now, or as soon as it can be
@@ -434,13 +436,15 @@ final class AppModel: ObservableObject {
     // MARK: Badge
 
     /// Throttled to one request per 15 minutes unless `force`.
-    func refreshBadge(force: Bool = false) async {
+    /// True when X answered for the account that is still active.
+    @discardableResult
+    func refreshBadge(force: Bool = false) async -> Bool {
         // The menu and the wrist raise can ask at the same moment: one request answers both.
-        guard badgeRequest == nil || badgeRequest != activeAccountId else { return }
+        guard badgeRequest == nil || badgeRequest != activeAccountId else { return false }
         // Settings > Notifications > "Check for new ones": off means not one request, from
         // the menu, the wrist-raise and the background alike (they all come through here).
-        guard canBrowse, PerchSettings.isOn(PerchSettings.checkNotifications) else { return }
-        guard force || abs(Date().timeIntervalSince(lastBadgeFetch)) > Self.pollInterval else { return }
+        guard canBrowse, PerchSettings.isOn(PerchSettings.checkNotifications) else { return false }
+        guard force || abs(Date().timeIntervalSince(lastBadgeFetch)) > Self.pollInterval else { return false }
         let stamp = badgeStamp
         let account = activeAccountId
         badgeRequest = account
@@ -448,13 +452,15 @@ final class AppModel: ObservableObject {
         do {
             let b = try await client.badgeCounts()
             // Read or switched while this was in flight: the answer is about the past.
-            guard stamp == badgeStamp, account == activeAccountId else { return }
+            guard stamp == badgeStamp, account == activeAccountId else { return false }
             lastBadgeFetch = Date()
             if b != badge { badge = b }
+            return true
         } catch {
-            guard account == activeAccountId else { return }
+            guard account == activeAccountId else { return false }
             // Retry in a minute, not in fifteen (a single failure used to freeze it).
             lastBadgeFetch = Date().addingTimeInterval(-Self.pollInterval + 60)
+            return false
         }
     }
 

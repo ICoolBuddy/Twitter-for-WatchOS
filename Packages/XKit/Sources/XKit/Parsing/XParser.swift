@@ -46,8 +46,12 @@ public enum XParser {
 
         func add(_ item: TimelineItem, entryId: String = "") {
             let item = withEntryIdentity(item, entryId: entryId)
-            guard !seen.contains(item.id) else { return }
-            seen.insert(item.id)
+            guard seen.insert(item.id).inserted else {
+                // A post, then its thread in the same page: the thread takes the row.
+                if case .conversation = item, let i = items.firstIndex(where: { $0.id == item.id }),
+                   items[i].tweets.count < item.tweets.count { items[i] = item }
+                return
+            }
             items.append(item)
         }
 
@@ -75,7 +79,7 @@ public enum XParser {
                     }
                 }
                 if tweets.count == 1 { add(.tweet(tweets[0]), entryId: entryId) }
-                else if tweets.count > 1 { add(.conversation(tweets)) }
+                else if tweets.count > 1 { add(.conversation(tweets), entryId: entryId) }
             case "TimelineTimelineCursor":
                 assignCursor(content, top: &top, bottom: &bottom)
             default:
@@ -452,7 +456,9 @@ public enum XParser {
 
         func consume(_ item: TimelineItem, entryId: String = "") {
             let item = withEntryIdentity(item, entryId: entryId)
-            guard seen.insert(item.id).inserted else { return }
+            // Not `item.id`: a thread shares it with its first post alone, and may be the one
+            // that holds the opened post.
+            guard seen.insert(item.tweets.map(\.id).joined(separator: ",")).inserted else { return }
             if focal == nil, item.tweets.contains(where: { $0.id == focalId }) {
                 if case .conversation(let chain) = item,
                    let idx = chain.firstIndex(where: { $0.id == focalId }) {
@@ -498,7 +504,7 @@ public enum XParser {
                     if let item = timelineItem(from: ic) { tweets.append(contentsOf: item.tweets) }
                 }
                 if tweets.count == 1 { consume(.tweet(tweets[0]), entryId: entryId) }
-                else if tweets.count > 1 { consume(.conversation(tweets)) }
+                else if tweets.count > 1 { consume(.conversation(tweets), entryId: entryId) }
             case "TimelineTimelineCursor":
                 takeCursor(content)
             default:
@@ -639,6 +645,15 @@ public enum XParser {
     public static func createdTweet(_ json: JSON) -> XTweet? {
         tweet(json[path: "data.create_tweet.tweet_results.result"])
             ?? tweet(json[path: "data.notetweet_create.tweet_results.result"])
+    }
+
+    /// The new post's id: X has it, even when the rest of the answer cannot be read.
+    static func createdTweetId(_ json: JSON) -> String? {
+        for name in ["create_tweet", "notetweet_create"] {
+            let result = json["data"][name]["tweet_results"]["result"]
+            if let id = result["rest_id"].string ?? result["tweet"]["rest_id"].string, !id.isEmpty { return id }
+        }
+        return nil
     }
 
     // MARK: Helpers

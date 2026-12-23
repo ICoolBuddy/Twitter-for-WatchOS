@@ -314,6 +314,12 @@ public enum XError: Error, Sendable, Equatable, LocalizedError {
         return nil
     }
 
+    /// X refused a post because it already has the same one (code 187).
+    public var isDuplicatePost: Bool {
+        guard case .graphQL(let messages) = self else { return false }
+        return messages.contains { $0.lowercased().contains("duplicate") || $0.lowercased().contains("already said") }
+    }
+
     /// X's "you have already liked/retweeted/bookmarked this" rejection: the wanted
     /// state is already on X, so a retried action must not surface as a failure.
     public var isAlreadyDone: Bool {

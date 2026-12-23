@@ -275,8 +275,7 @@ final class PhoneSync: NSObject, ObservableObject, SyncChannel {
         pendingSend = Task { [weak self] in
             try? await Task.sleep(nanoseconds: 250_000_000)
             guard !Task.isCancelled, let self else { return }
-            let p = await self.payload()
-            guard !Task.isCancelled else { return }
+            guard let p = await self.payload(), !Task.isCancelled else { return }
             if !self.send(p) { self.retrySoon() }
         }
     }
@@ -320,9 +319,12 @@ final class PhoneSync: NSObject, ObservableObject, SyncChannel {
         if AppModel.shared.isLoggedIn { syncNow() } else if logoutPending { sendLogout() }
     }
 
-    private func payload() async -> SyncPayload {
+    /// nil: nothing to say. An iPhone that is merely empty (new, restored, a first login
+    /// that was turned down) must not log the Watch out; a real logout sets `logoutPending`.
+    private func payload() async -> SyncPayload? {
         let store = AppModel.shared.store
         let accounts = await store.accounts
+        guard !accounts.isEmpty || logoutPending else { return nil }
         let seq = nextSeq()
         let o = origin
         let reset: Bool? = pendingReset ? true : nil

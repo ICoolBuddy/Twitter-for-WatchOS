@@ -118,6 +118,12 @@ final class PostStateStore: ObservableObject {
 
     func setAccount(_ id: String?) {
         guard id != accountId else { return }
+        // Taps still on their way: kept for their own account in case the send fails.
+        if accountId != nil {
+            for (key, on) in desired {
+                enqueue(PendingAction(kind: key.kind, tweetId: key.tweetId, on: on, accountId: accountId))
+            }
+        }
         accountId = id
         reset()
         updatePendingCount()
@@ -199,7 +205,8 @@ final class PostStateStore: ObservableObject {
         }
         while let want = desired[key] {
             guard account == accountId else { return }
-            if want == confirmed[key] {
+            // Something queued means a send without an answer: X may have it after all.
+            if want == confirmed[key], !isQueued(key, account: account) {
                 desired[key] = nil
                 // Toggled back before anything was sent: nothing queued may linger.
                 removeQueued(key, account: account)
@@ -207,22 +214,31 @@ final class PostStateStore: ObservableObject {
             }
             do {
                 try await send(key.kind, on: want, tweetId: key.tweetId, client: client)
-                guard account == accountId else { return }   // account switched meanwhile
+                guard account == accountId else {       // account switched meanwhile
+                    removeQueued(key, account: account, on: want)
+                    return
+                }
                 confirmed[key] = want
                 removeQueued(key, account: account)
                 if desired[key] == want { desired[key] = nil }
             } catch {
                 guard account == accountId else { return }
                 let e = XError.from(error)
+                // The newest wish, not the one that was being sent: a like taken back
+                // meanwhile was queued as a like, and went out later.
+                let latest = desired[key] ?? want
                 desired[key] = nil
-                if e.isTransientWhileOffline {
+                if e.isTransientWhileOffline || e == .accountChanged
+                    || (isQueued(key, account: account) && !e.isAboutThePost) {
                     // Offline or X is having a moment: keep the optimistic state and
-                    // send it again as soon as the connection is back.
-                    enqueue(PendingAction(kind: key.kind, tweetId: key.tweetId, on: want, accountId: account))
+                    // send it again as soon as the connection is back. A tap that already
+                    // waited is only given up when X refuses this very post, not for an
+                    // expired session or a hotel's login page.
+                    enqueue(PendingAction(kind: key.kind, tweetId: key.tweetId, on: latest, accountId: account))
                 } else {
                     // Refused for good: the post shows what X has, and nothing stays queued.
                     if let c = confirmed[key] { revert(key, to: c) }
-                    Haptics.failure()
+                    if confirmed[key] != latest { Haptics.failure() }
                     removeQueued(key, account: account)
                 }
                 return
@@ -287,9 +303,16 @@ final class PostStateStore: ObservableObject {
         saveQueue()
     }
 
-    private func removeQueued(_ key: Key, account: String?) {
+    private func isQueued(_ key: Key, account: String?) -> Bool {
+        queue.contains { $0.kind == key.kind && $0.tweetId == key.tweetId && $0.accountId == account }
+    }
+
+    /// `on`: only an entry that wants this state.
+    private func removeQueued(_ key: Key, account: String?, on: Bool? = nil) {
         let before = queue.count
-        queue.removeAll { $0.kind == key.kind && $0.tweetId == key.tweetId && $0.accountId == account }
+        queue.removeAll {
+            $0.kind == key.kind && $0.tweetId == key.tweetId && $0.accountId == account && (on == nil || $0.on == on)
+        }
         if queue.count != before { saveQueue() }
     }
 
@@ -352,6 +375,14 @@ extension XError {
             return true
         default:
             return false
+        }
+    }
+
+    /// X's verdict on this very post; anything else says nothing about the tap.
+    var isAboutThePost: Bool {
+        switch self {
+        case .forbidden, .graphQL: return true
+        default: return false
         }
     }
 }

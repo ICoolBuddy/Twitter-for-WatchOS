@@ -41,6 +41,9 @@ public actor TransactionMaterialProvider {
                 let m = try await TransactionMaterialFetcher(transport: transport,
                                                              credentials: creds,
                                                              config: config).fetch()
+                // The scripts did not load: a guess must not take the place of a key that
+                // was really read, or signed calls fail until the link is better.
+                guard m.replaces(await store.material) else { throw TransactionError.signerScriptNotFound }
                 await self?.finish(id: id, material: m)
                 return m
             } catch {
@@ -62,5 +65,19 @@ public actor TransactionMaterialProvider {
         await store.setMaterial(m)
         await RequestLog.shared.record(method: "MATERIAL", url: nil, status: 200, durationMs: 0,
                                        note: "new material source=\(m.source) previous=\(previousAge)")
+    }
+}
+
+extension TransactionMaterial {
+    /// Made from remembered indices, because the page's own signer could not be read.
+    var isRemembered: Bool { source.hasSuffix("-fallback") }
+
+    /// The newer key wins, except that a remembered one only replaces a real one that is
+    /// more than a day older, and gives way to one that is not.
+    func replaces(_ own: TransactionMaterial?) -> Bool {
+        guard let own else { return true }
+        let ahead = fetchedAt.timeIntervalSince(own.fetchedAt)
+        if isRemembered != own.isRemembered { return isRemembered ? ahead > 86_400 : ahead > -86_400 }
+        return ahead > 0
     }
 }

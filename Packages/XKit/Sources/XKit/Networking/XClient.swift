@@ -73,12 +73,17 @@ public actor LiveXClient: XClient {
     private let log: RequestLog
     private let limiter: RateLimiter
     private let refreshMaterial: MaterialRefresher?
+    /// The account this client acts for. A tap made as one account must never leave with the
+    /// cookies of another one the store switched to in the same moment.
+    private let account: String?
 
     /// `limiter` defaults to the app-wide one: X's limits belong to the account and the
     /// operation, so rebuilding the client (login, account switch) must not forget them.
-    public init(store: XSessionStore, transport: HTTPTransport = URLSessionTransport(), log: RequestLog = .shared,
+    /// `account` nil = whoever is active when a request starts.
+    public init(store: XSessionStore, account: String? = nil, transport: HTTPTransport = URLSessionTransport(), log: RequestLog = .shared,
                 limiter: RateLimiter = .shared, refreshMaterial: MaterialRefresher? = nil) {
         self.store = store
+        self.account = account
         self.transport = transport
         self.log = log
         self.limiter = limiter
@@ -120,6 +125,8 @@ public actor LiveXClient: XClient {
         ]
         if let cursor { v["cursor"] = .string(cursor); v["referrer"] = "tweet" }
         let json = try await graphQL(.tweetDetail, variables: .object(v))
+        // An answer without a list is not a post without replies.
+        guard XParser.findInstructions(json["data"]) != nil else { throw XError.decoding("thread") }
         return XParser.thread(json, focalId: id)
     }
 
@@ -172,6 +179,8 @@ public actor LiveXClient: XClient {
         // A 2xx body can still say the post was not created. Returning nil here made
         // every caller report "Sent" and delete the draft while X had nothing.
         guard let created = XParser.createdTweet(json) else {
+            // Created, only not readable here: "failed" would invite sending it again.
+            if XParser.createdTweetId(json) != nil { return nil }
             throw XError.decoding("X did not return the new post")
         }
         return created
@@ -351,6 +360,8 @@ public actor LiveXClient: XClient {
         // 200 with a web page or nothing at all (a hotel's login page): not an empty answer.
         guard !json.isNull else { throw XError.decoding(op.rawValue) }
         let errors = XParser.graphQLErrors(json)
+        // The new post's id is there: it was created, whatever else X complains about.
+        if op == .createTweet, XParser.createdTweetId(json) != nil { return json }
         // X reports a dead session, a rate limit and a moved schema in the *body* while
         // answering 200, so the status line alone cannot tell success from failure.
         if let bodyError = XError.graphQLBodyError(codes: XParser.graphQLCodes(json),
@@ -405,7 +416,8 @@ public actor LiveXClient: XClient {
         var budget = RetryBudget()
         // The identity the request started with: a retry after an account switch must not
         // be sent with the other account's cookies (and shown as this account's data).
-        let startedAs = await store.credentials.map { XAccount.id(for: $0) }
+        let active = await store.credentials.map { XAccount.id(for: $0) }
+        let startedAs = account ?? active
         while true {
             try Task.checkCancellation()
             guard let creds = await store.credentials else { throw XError.notLoggedIn }

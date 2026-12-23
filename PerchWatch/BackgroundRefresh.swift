@@ -88,17 +88,18 @@ enum BackgroundRefresh {
             let other: HomeKind = open == .forYou ? .following : .forYou
             if faces.contains(other == .forYou ? ComplicationKind.forYou : ComplicationKind.following) { kinds.append(other) }
             for kind in kinds {
+                guard !app.sessionExpired else { break }
                 guard let tweets = await fetchFeed(kind), !Task.isCancelled else { continue }
                 if kind == open { warm = tweets }
             }
             guard !Task.isCancelled else { return warm }
         }
 
-        if PerchSettings.isOn(PerchSettings.checkNotifications) {
+        if PerchSettings.isOn(PerchSettings.checkNotifications), !app.sessionExpired {
             let before = app.badge.notifications
-            await app.refreshBadge(force: true)
-            guard !Task.isCancelled else { return warm }
-            await UnreadAlerts.update(unread: app.badge.notifications)
+            let answered = await app.refreshBadge(force: true)
+            guard answered, !Task.isCancelled else { return warm }
+            await UnreadAlerts.update(unread: app.badge.notifications, account: app.activeAccountId)
             // The list itself only when a face shows it and the count says it changed. This
             // marks nothing as seen on X.
             let account = app.activeAccountId
@@ -122,8 +123,13 @@ enum BackgroundRefresh {
         // page the reader had below.
         let cached = await TimelineDiskCache.loadAsync(scope)
         guard !Task.isCancelled else { return nil }
+        let fresh = page.items.filter { !$0.isFiller }
+        let old = Set(cached.map(\.id))
+        // Following is in order of time: with nothing in common there are posts in between,
+        // which would later turn up below the old ones.
+        let hasGap = kind == .following && !fresh.isEmpty && !fresh.contains { old.contains($0.id) }
         var seen = Set<String>()
-        let merged = (page.items.filter { !$0.isFiller } + cached).filter { seen.insert($0.id).inserted }
+        let merged = (fresh + (hasGap ? [] : cached)).filter { seen.insert($0.id).inserted }
         TimelineDiskCache.save(Array(merged.prefix(80)), scope: scope)
         return page.items.displayTweets
     }

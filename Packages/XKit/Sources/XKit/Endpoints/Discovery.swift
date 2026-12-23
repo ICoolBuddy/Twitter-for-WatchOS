@@ -283,12 +283,15 @@ public struct TransactionMaterialFetcher: Sendable {
         var seen = Set(queue)
         /// Chunks whose default export is called: the way the site loads the signer.
         var called: Set<URL> = []
+        /// Already downloaded: a chunk that only waits can still move to the front.
+        var fetched = Set<URL>()
         var scanned = 0
         let deadline = Date().addingTimeInterval(30)
         while !queue.isEmpty, scanned < maxChunkScans {
             try Task.checkCancellation()
             if Date() > deadline { break }
             let url = queue.removeFirst()
+            fetched.insert(url)
             scanned += 1
             guard let js = try await fetcher.textSkippingFailures(url) else { continue }
             let ind = HTMLExtract.signerIndices(in: js)
@@ -317,7 +320,10 @@ public struct TransactionMaterialFetcher: Sendable {
                 if u.lastPathComponent.hasPrefix("startup-dynamic") { startup.append(u) } else { others.append(u) }
             }
             // Direct & hinted candidates jump the queue.
-            for u in (direct + startup + hinted).reversed() where !seen.contains(u) { seen.insert(u); queue.insert(u, at: 0) }
+            for u in (direct + startup + hinted).reversed() where !fetched.contains(u) {
+                if !seen.insert(u).inserted { queue.removeAll { $0 == u } }
+                queue.insert(u, at: 0)
+            }
             for u in others where !seen.contains(u) { seen.insert(u); queue.append(u) }
         }
         return nil
