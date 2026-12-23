@@ -14,41 +14,9 @@ struct PagedListStatus<Item: Identifiable & Hashable>: View {
 
     enum Loading { case spinner, postSkeletons, notificationSkeletons }
 
-    /// The placeholder over the rows that just took its place, on its way out.
-    @State private var fading = false
-
-    private var isWaiting: Bool {
-        switch list.phase {
-        case .idle, .loading: return true
-        default: return false
-        }
-    }
-
-    var body: some View {
-        // Always there (empty over the content), or it could not see the loading end.
-        VStack(spacing: 0) {
-            if fading {
-                // No height: the rows are already where they belong, under it.
-                Color.clear.frame(height: 0)
-                    .overlay(alignment: .top) {
-                        placeholder
-                            .fixedSize(horizontal: false, vertical: true)
-                            .background(Color.black)
-                    }
-                    .transition(.opacity)
-                    .allowsHitTesting(false)
-            }
-            status
-        }
-        .zIndex(1)
-        .onChange(of: isWaiting) { was, now in
-            guard was, !now, !list.isEmpty, loading != .spinner else { fading = false; return }
-            fading = true
-            Task { withAnimation(.easeOut(duration: 0.22)) { fading = false } }
-        }
-    }
-
-    @ViewBuilder private var status: some View {
+    // Nothing around this switch: with a container here that is empty over the content, the
+    // `LazyVStack` built no rows at all after a relaunch (three launches of three, 2026-12-23).
+    @ViewBuilder var body: some View {
         switch list.phase {
         case .idle, .loading:
             placeholder
@@ -101,7 +69,35 @@ struct PagedListStatus<Item: Identifiable & Hashable>: View {
     }
 }
 
+/// The first posts fade in where the skeletons were. On the whole scroll view, never on
+/// something inside its lazy stack (see `PagedListStatus`).
+private struct AppearsSoftly<Item: Identifiable & Hashable>: ViewModifier {
+    @ObservedObject var list: PagedList<Item>
+    @State private var opacity = 1.0
+
+    private var isWaiting: Bool {
+        switch list.phase {
+        case .idle, .loading: return true
+        default: return false
+        }
+    }
+
+    func body(content: Content) -> some View {
+        content
+            .opacity(opacity)
+            .onChange(of: isWaiting) { was, now in
+                guard was, !now, !list.isEmpty else { return }
+                opacity = 0
+                Task { withAnimation(.easeOut(duration: 0.22)) { opacity = 1 } }
+            }
+    }
+}
+
 extension View {
+    func appearsSoftly<Item: Identifiable & Hashable>(_ list: PagedList<Item>) -> some View {
+        modifier(AppearsSoftly(list: list))
+    }
+
     /// Infinite scroll: tell the list this row is on screen.
     func paginates<Item: Identifiable & Hashable>(_ list: PagedList<Item>, with item: Item) -> some View {
         onAppear { list.loadMoreIfNeeded(current: item) }

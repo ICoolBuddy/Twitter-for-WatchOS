@@ -36,6 +36,7 @@ struct TimelineListView: View {
             }
             .padding(.horizontal, Metrics.horizontalPadding)
         }
+        .appearsSoftly(list)
         .pagedListChrome(list, onRefresh: { await list.refresh() },
                          profile: $profileTarget, media: $mediaTarget)
         .screenTitle(title)

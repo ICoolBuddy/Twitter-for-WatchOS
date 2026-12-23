@@ -54,6 +54,7 @@ struct HomeView: View {
                 }
                 .padding(.horizontal, Metrics.horizontalPadding)
             }
+            .appearsSoftly(list)
             .background(Color.black)
             // Only the inset and viewport are needed; including the offset made this
             // run on every scrolled pixel for no reason.

@@ -34,6 +34,7 @@ struct UserFeedView: View {
             }
             .padding(.horizontal, Metrics.horizontalPadding)
         }
+        .appearsSoftly(list)
         .pagedListChrome(list, onRefresh: { await list.refresh() },
                          profile: $profileTarget, media: $mediaTarget)
         .screenTitle("@" + user.screenName)
