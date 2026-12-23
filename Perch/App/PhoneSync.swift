@@ -72,7 +72,7 @@ final class PhoneSync: NSObject, ObservableObject, SyncChannel {
     /// payload, so by sequence number alone an up-to-date Watch whose app is closed would
     /// read as "waiting" each time this app opens.
     private static let confirmedKey = "perch.sync.confirmedAccounts"
-    private static func accountsDigest(_ accounts: [XAccount] = AppModel.shared.accounts) -> String {
+    private static func accountsDigest(_ accounts: [XAccount]) -> String {
         let raw = accounts.map { $0.id + ":" + $0.credentials.authToken }.joined(separator: "|")
         return SHA256.hash(data: Data(raw.utf8)).map { String(format: "%02x", $0) }.joined()
     }
@@ -92,7 +92,7 @@ final class PhoneSync: NSObject, ObservableObject, SyncChannel {
     /// The Watch confirmed the newest payload this installation sent, or an earlier one
     /// with the same accounts.
     var isConfirmed: Bool {
-        if lastAckAt != nil, UserDefaults.standard.string(forKey: Self.confirmedKey) == Self.accountsDigest() {
+        if lastAckAt != nil, UserDefaults.standard.string(forKey: Self.confirmedKey) == Self.accountsDigest(AppModel.shared.accounts) {
             return true
         }
         guard lastSentSeq > 0, lastAckSeq > 0, lastAckAt != nil else { return false }
@@ -412,7 +412,7 @@ final class PhoneSync: NSObject, ObservableObject, SyncChannel {
                 // is one behind is normal (the next payload went out first), and spending
                 // the budget on it would disable the repair for the rest of the launch.
                 resendAttempts = 0
-                UserDefaults.standard.set(Self.accountsDigest(), forKey: Self.confirmedKey)
+                UserDefaults.standard.set(Self.accountsDigest(AppModel.shared.accounts), forKey: Self.confirmedKey)
             } else if resendAttempts < 3, Date().timeIntervalSince(lastResendAt) > 10 {
                 resendAttempts += 1
                 lastResendAt = Date()
