@@ -138,4 +138,14 @@ final class Review112Tests: XCTestCase {
         let client = LiveXClient(store: await store(), transport: Always(#"{"data":{"renamed":{"x":1}}}"#), limiter: RateLimiter(minimumGap: 0))
         do { _ = try await client.tweetDetail(id: "1", cursor: nil); XCTFail("shown as a post without replies") } catch {}
     }
+
+    /// The length badge: read from X, kept in stored posts, and absent in ones stored before.
+    func testAVideoKeepsItsLength() throws {
+        let raw = #"{"id_str":"1","type":"video","media_url_https":"https://pbs.twimg.com/media/a.jpg","video_info":{"duration_millis":34500,"variants":[]}}"#
+        let media = try XCTUnwrap(XParser.media(try JSONDecoder().decode(JSON.self, from: Data(raw.utf8))))
+        XCTAssertEqual(media.duration, 34.5)
+        XCTAssertEqual(try JSONDecoder().decode(XMedia.self, from: JSONEncoder().encode(media)).duration, 34.5)
+        let old = #"{"id":"1","type":"video","url":"https://pbs.twimg.com/media/a.jpg"}"#
+        XCTAssertNil(try JSONDecoder().decode(XMedia.self, from: Data(old.utf8)).duration)
+    }
 }

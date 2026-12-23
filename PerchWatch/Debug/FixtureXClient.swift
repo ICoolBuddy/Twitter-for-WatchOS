@@ -101,6 +101,8 @@ struct FixtureXClient: XClient {
     func homeTimeline(_ kind: HomeKind, cursor: String?, context: HomeRequestContext,
                       seenTweetIds: [String]) async throws -> TimelinePage {
         if let run = ImageBench.run { return try await Self.benchPage(kind, run: run, cursor: cursor) }
+        let delay = UserDefaults.standard.double(forKey: "PerchFixtureDelay")
+        if delay > 0, context == .refresh { try? await Task.sleep(for: .seconds(delay)) }
         guard cursor == nil else { return TimelinePage(items: [], topCursor: nil, bottomCursor: nil) }
         var items = library.home.items
         // crown-lab: `-PerchFixtureFirst <tweet id>` puts that post first, so a media
@@ -194,6 +196,12 @@ struct FixtureXClient: XClient {
     }
 
     func user(id: String) async throws -> XUser {
+        // `-PerchFixtureBanner YES`: the profile with a banner, taken from a post's photo.
+        if UserDefaults.standard.bool(forKey: "PerchFixtureBanner") {
+            var user = library.home.tweets.map(\.author).first { $0.id == id } ?? library.profileUser
+            user.bannerURL = library.home.tweets.flatMap(\.media).first { $0.type == .photo }?.url
+            return user
+        }
         if id == library.profileUser.id { return library.profileUser }
         if let user = library.home.tweets.map(\.author).first(where: { $0.id == id }) { return user }
         return library.profileUser
@@ -201,7 +209,14 @@ struct FixtureXClient: XClient {
 
     // MARK: Actions (no-ops: nothing is sent anywhere)
 
-    func setLiked(_ liked: Bool, tweetId: String) async throws {}
+    /// `-PerchFixtureRefuse refused`: X says no to a like; `offline`: it never arrives.
+    func setLiked(_ liked: Bool, tweetId: String) async throws {
+        switch UserDefaults.standard.string(forKey: "PerchFixtureRefuse") {
+        case "refused": throw XError.graphQL(["Not allowed"])
+        case "offline": throw XError.network("The Internet connection appears to be offline.")
+        default: break
+        }
+    }
     func setRetweeted(_ retweeted: Bool, tweetId: String) async throws {}
     func setBookmarked(_ bookmarked: Bool, tweetId: String) async throws {}
     func createTweet(text: String, replyTo: String?) async throws -> XTweet? { nil }

@@ -1105,6 +1105,55 @@ final class CrownRoutingTests: XCTestCase {
         XCTFail("S38 keeps its recording")
     }
 
+    /// SHOT9: what 1.1.3 changed: the pill after a refresh, a like, a refused and an unsent
+    /// one, the profile with and without a banner, a video's length, removing a saved post.
+    func test69_whatsNewShots() {
+        guard Self.selected("SHOT9") else { return }
+        func like(_ name: String, _ extra: [String]) {
+            launch(extra: extra)
+            // The buttons are below the first photo.
+            for _ in 0..<4 where !app.buttons["Like"].firstMatch.isHittable { nudge() }
+            let button = app.buttons["Like"].firstMatch
+            guard button.isHittable else { XCTFail("no like button"); app.terminate(); return }
+            button.tap()
+            for i in 0..<3 { shot("110-\(name)-\(i)"); Thread.sleep(forTimeInterval: 0.2) }
+            app.terminate()
+        }
+        launch(extra: ["-PerchFixtureDelay", "2"])
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.35))
+            .press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.95)))
+        for i in 0..<8 { shot("109-refresh-\(i)"); Thread.sleep(forTimeInterval: 0.3) }
+        app.terminate()
+        like("like", [])
+        like("refused", ["-PerchFixtureRefuse", "refused"])
+        like("offline", ["-PerchFixtureRefuse", "offline"])
+        for (name, extra) in [("plain", [String]()), ("banner", ["-PerchFixtureBanner", "YES"]),
+                              ("large", ["-PerchFixtureBanner", "YES", "-textScale", "1.6"])] {
+            launch(extra: extra)
+            guard tap("avatar." + FixtureID.photoPost, attempts: 1) else { XCTFail("no avatar"); continue }
+            shot("111-profile-\(name)-opening")
+            _ = probe("profile").waitForExistence(timeout: 10)
+            settle(); settle()
+            shot("111-profile-\(name)")
+            app.terminate()
+        }
+        for (name, id) in [("video", FixtureID.videoPost), ("gif", FixtureID.gifPost)] {
+            launch(first: id)
+            nudge(from: 0.7, to: 0.5)
+            shot("112-\(name)")
+            app.terminate()
+        }
+        launch()
+        guard tap("post.open." + FixtureID.photoPost), probe("post").waitForExistence(timeout: 10) else {
+            XCTFail("the post did not open"); return
+        }
+        settle()
+        if app.buttons["Save for offline"].firstMatch.exists { app.buttons["Save for offline"].firstMatch.tap(); settle() }
+        app.buttons["Remove from saved"].firstMatch.tap()
+        settle()
+        shot("113-remove")
+    }
+
     /// SHOT8: the loading light, on Notifications (its title is the widest). The last line
     /// fails on purpose: Xcode keeps the screen recording of failed tests only.
     func test67_loadingShots() {
