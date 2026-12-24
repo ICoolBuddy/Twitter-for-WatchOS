@@ -59,6 +59,7 @@ class PhoneUITestCase: XCTestCase {
     func checkAllAppearances(prefix: String, fixtures: Bool = true, open: String? = nil,
                              loggedOut: Bool = false, state: String? = nil,
                              watchLink: String? = nil, settle: TimeInterval = 1.5,
+                             falseAlarms: [String] = [],
                              verify: @MainActor (XCUIApplication, String) -> Void) {
         for config in Self.allAppearances {
             let app = launch(fixtures: fixtures, state: state, open: open, dark: config.dark,
@@ -66,7 +67,7 @@ class PhoneUITestCase: XCTestCase {
             let label = "\(prefix)-\(config.suffix)"
             verify(app, label)
             shot(label, settle: settle)
-            audit(app, label)
+            audit(app, label, falseAlarms: falseAlarms)
             app.terminate()
         }
     }
@@ -84,8 +85,9 @@ class PhoneUITestCase: XCTestCase {
 
     /// Runs Xcode's accessibility audit on the current screen. Any issue fails this test
     /// with Apple's own description; the failure is caught so the screenshot stays.
+    /// `falseAlarms`: full descriptions checked by hand on this screen; still printed.
     @MainActor
-    func audit(_ app: XCUIApplication, _ label: String, retryOnTimeout: Bool = true) {
+    func audit(_ app: XCUIApplication, _ label: String, falseAlarms: [String] = [], retryOnTimeout: Bool = true) {
         do {
             try app.performAccessibilityAudit(for: .all) { issue in
                 // Name the element, or a failure says only "Contrast failed".
@@ -96,13 +98,13 @@ class PhoneUITestCase: XCTestCase {
                 }
                 // Printed above; these two are the system's own list rows and grey.
                 return ["Contrast nearly passed", "Dynamic Type font sizes are partially unsupported"]
-                    .contains(issue.compactDescription)
+                    .contains(issue.compactDescription) || falseAlarms.contains(issue.detailedDescription)
             }
         } catch {
             // A slow simulator, not a finding: once more, then it counts.
             if retryOnTimeout, error.localizedDescription.contains("complete in time") {
                 print("AUDIT \(label) | timed out, trying once more")
-                return audit(app, label, retryOnTimeout: false)
+                return audit(app, label, falseAlarms: falseAlarms, retryOnTimeout: false)
             }
             XCTFail("\(label): accessibility audit: \(error.localizedDescription)")
         }
