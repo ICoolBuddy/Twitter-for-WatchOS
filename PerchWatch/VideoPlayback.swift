@@ -80,7 +80,8 @@ final class VideoPlayback: ObservableObject {
     private var keepAsked = false
     /// The playlist: these are played as one (`JoinedVideos`) and always start over.
     private var clips: [PlaylistClip] = []
-    private var starts: [(second: Double, clip: PlaylistClip)] = []
+    private var starts: [(second: Double, clip: PlaylistClip, track: CMPersistentTrackID)] = []
+    private var clipObserver: Any?
     private var joining: Task<Void, Never>?
     /// The clip Now Playing names.
     private var namedClip: String?
@@ -175,8 +176,7 @@ final class VideoPlayback: ObservableObject {
     /// Reading the files takes a moment. The audio session is asked for meanwhile; whichever
     /// comes last starts the player.
     private func joinClips() {
-        joining?.cancel()
-        starts = []
+        forgetClips()
         namedClip = nil
         player.replaceCurrentItem(with: nil)
         let clips = self.clips
@@ -188,10 +188,36 @@ final class VideoPlayback: ObservableObject {
                 self.failed = "Videos unavailable"
                 return
             }
-            self.starts = movie.starts.map { (second: $0.second, clip: clips[$0.index]) }
+            self.starts = movie.starts.map { (second: $0.second, clip: clips[$0.index], track: $0.track) }
             self.log("joined \(movie.starts.count) of \(clips.count)")
             self.player.replaceCurrentItem(with: AVPlayerItem(asset: movie.asset))
+            let times = self.starts.map { NSValue(time: CMTime(seconds: $0.second, preferredTimescale: 600)) }
+            self.clipObserver = self.player.addBoundaryTimeObserver(forTimes: times, queue: .main) { [weak self] in
+                MainActor.assumeIsolated { self?.showClip() }
+            }
             if self.wantsPlayback, !self.readerPaused, !self.askingSession { self.player.play() }
+        }
+    }
+
+    private func forgetClips() {
+        joining?.cancel()
+        joining = nil
+        starts = []
+        if let clipObserver { player.removeTimeObserver(clipObserver) }
+        clipObserver = nil
+    }
+
+    /// Each shape of video has its own track (`JoinedVideos`): only the one that is on is shown.
+    /// Called when a clip begins, and by the ticker for a jump on the time bar.
+    private func showClip(at second: Double? = nil) {
+        guard let first = starts.first, let item = player.currentItem else { return }
+        let now = second ?? player.currentTime().seconds
+        let wanted = (starts.last { $0.second <= now + 0.02 } ?? first).track
+        let pictures = item.tracks.filter { $0.assetTrack?.mediaType == .video }
+        guard pictures.contains(where: { $0.assetTrack?.trackID == wanted }) else { return }
+        for picture in pictures {
+            let on = picture.assetTrack?.trackID == wanted
+            if picture.isEnabled != on { picture.isEnabled = on }
         }
     }
 
@@ -362,10 +388,8 @@ final class VideoPlayback: ObservableObject {
         BackgroundAudio.release(holder)
         retryTask?.cancel()
         retryTask = nil
-        joining?.cancel()
-        joining = nil
+        forgetClips()
         clips = []
-        starts = []
         player.replaceCurrentItem(with: nil)
         mediaId = nil
         askingSession = false
@@ -463,6 +487,7 @@ final class VideoPlayback: ObservableObject {
         scrubTarget = 0
         seekToken += 1
         let token = seekToken
+        showClip(at: 0)
         player.seek(to: .zero) { [weak self] _ in
             Task { @MainActor in
                 guard let self, self.seekToken == token else { return }
@@ -629,6 +654,7 @@ final class VideoPlayback: ObservableObject {
         if length.isFinite, length > 0, abs(length - duration) > 0.01 { duration = length }
         let now = player.currentTime().seconds
         if scrubTarget == nil, now.isFinite, abs(now - position) > 0.05 { position = now }
+        if scrubTarget == nil { showClip() }
         let playing = player.timeControlStatus == .playing
         // Replayed or scrubbed back with the system player's own controls: no
         // longer ended, so a later Play (Now Playing, Bluetooth) must not restart.

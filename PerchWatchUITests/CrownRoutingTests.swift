@@ -1292,7 +1292,7 @@ final class CrownRoutingTests: XCTestCase {
         }
         let began = Date()
         for i in 0..<18 {
-            shot(String(format: "143-play-%02d-at-%.1f", i, Date().timeIntervalSince(began)))
+            shot(String(format: "143-play-%02d-at-%04dms", i, Int(Date().timeIntervalSince(began) * 1000)))
             Thread.sleep(forTimeInterval: 0.9)
         }
         _ = closeViewer()

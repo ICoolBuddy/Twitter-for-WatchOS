@@ -23,12 +23,28 @@ final class JoinedVideosTests: XCTestCase {
         let joined = try XCTUnwrap(made)
         XCTAssertEqual(joined.starts.map(\.index), [0, 1, 2])
         for (start, expected) in zip(joined.starts, [0.0, 4, 8]) { XCTAssertEqual(start.second, expected, accuracy: 0.1) }
-        let picture = try XCTUnwrap(joined.asset.tracks(withMediaType: .video).first)
-        XCTAssertEqual(filled(picture).count, 3)
+        // Three shapes, three tracks, each with only its own clip.
+        let pictures = joined.asset.tracks(withMediaType: .video)
+        XCTAssertEqual(pictures.map(\.trackID), joined.starts.map(\.track))
+        for (picture, start) in zip(pictures, joined.starts) {
+            let parts = filled(picture)
+            XCTAssertEqual(parts.count, 1)
+            XCTAssertEqual(try XCTUnwrap(parts.first).0, start.second, accuracy: 0.05)
+        }
+        XCTAssertEqual(pictures.map(\.naturalSize), [CGSize(width: 640, height: 360), CGSize(width: 360, height: 640),
+                                                    CGSize(width: 480, height: 480)])
         XCTAssertEqual(joined.asset.duration.seconds, 12, accuracy: 0.2)
         let sound = filled(try XCTUnwrap(joined.asset.tracks(withMediaType: .audio).first))
         XCTAssertEqual(sound.count, 2, "\(sound)")
         XCTAssertEqual(try XCTUnwrap(sound.last).0, joined.starts[2].second, accuracy: 0.05)
+    }
+
+    func testTheSameShapeSharesATrack() async throws {
+        let made = await JoinedVideos.make([clip(1), clip(3), clip(1)])
+        let joined = try XCTUnwrap(made)
+        XCTAssertEqual(joined.asset.tracks(withMediaType: .video).count, 2)
+        XCTAssertEqual(joined.starts[0].track, joined.starts[2].track)
+        XCTAssertNotEqual(joined.starts[0].track, joined.starts[1].track)
     }
 
     func testStartsWithASilentOne() async throws {
