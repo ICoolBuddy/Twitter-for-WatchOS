@@ -59,6 +59,34 @@ final class VideoPlayback: ObservableObject {
     private var caption: String?
     private var commandTokens: [(MPRemoteCommand, Any)] = []
     private var lastNowPlaying = Date.distantPast
+    /// Silence looped while paused so watchOS keeps the headphones on the Watch instead
+    /// of giving them back to a nearby iPhone, and the timer that ends the hold.
+    private var silence: AVAudioPlayer?
+    private var holdLimit: Task<Void, Never>?
+    private var holdingSilence: Bool { silence != nil }
+    /// One second of 16-bit mono PCM silence as a WAV file.
+    private static let silentWave: Data = {
+        let rate: UInt32 = 44_100
+        let channels: UInt16 = 1
+        let bits: UInt16 = 16
+        let bytes = Int(rate) * Int(channels) * Int(bits / 8)
+        var data = Data()
+        func text(_ value: String) { data.append(contentsOf: value.utf8) }
+        func u32(_ value: UInt32) {
+            var x = value.littleEndian
+            withUnsafeBytes(of: &x) { data.append(contentsOf: $0) }
+        }
+        func u16(_ value: UInt16) {
+            var x = value.littleEndian
+            withUnsafeBytes(of: &x) { data.append(contentsOf: $0) }
+        }
+        text("RIFF"); u32(UInt32(36 + bytes)); text("WAVEfmt ")
+        u32(16); u16(1); u16(channels); u32(rate)
+        u32(rate * UInt32(channels) * UInt32(bits / 8)); u16(channels * (bits / 8)); u16(bits)
+        text("data"); u32(UInt32(bytes))
+        data.append(Data(count: bytes))
+        return data
+    }()
     /// The sound may go on outside the app, right now.
     private var backgroundSession: Bool { BackgroundAudio.isReady }
     private var wasReady = false
@@ -111,6 +139,7 @@ final class VideoPlayback: ObservableObject {
     func start(_ media: XMedia, title: String? = nil, caption: String? = nil, clips: [PlaylistClip] = []) {
         wantsPlayback = true
         if mediaId == media.id {
+            dropHold("start")
             readerPaused = false
             runs = true
             player.play()
@@ -340,7 +369,43 @@ final class VideoPlayback: ObservableObject {
         guard ready != wasReady else { return }
         wasReady = ready
         setPolicy()
-        if ready { keepTitle() }
+        if ready { keepTitle() } else { dropHold("session off") }
+    }
+
+    /// Loop digital silence while paused: after 10-15 s without sound watchOS lets the
+    /// headphones go back to the iPhone, and every later press goes there (log, 2026-12-24).
+    /// Kept for at most 5 minutes so the Watch can sleep afterwards.
+    private func startHold() {
+        guard hasSound, wantsPlayback, !endedFlag, !interrupted, !askingSession, silence == nil,
+              BackgroundAudio.isReady, BackgroundAudio.hasHeadphones(fresh: true) else { return }
+        do {
+            let player = try AVAudioPlayer(data: Self.silentWave)
+            player.numberOfLoops = -1
+            player.volume = 1
+            guard player.prepareToPlay(), player.play() else {
+                log("hold failed to start")
+                return
+            }
+            silence = player
+            log("hold on")
+            holdLimit?.cancel()
+            holdLimit = Task { [weak self] in
+                try? await Task.sleep(nanoseconds: 300_000_000_000)
+                guard !Task.isCancelled else { return }
+                self?.dropHold("5 min")
+            }
+        } catch {
+            log("hold failed \((error as NSError).code)")
+        }
+    }
+
+    private func dropHold(_ why: String) {
+        holdLimit?.cancel()
+        holdLimit = nil
+        guard let silence else { return }
+        self.silence = nil
+        silence.stop()
+        log("hold off, \(why)")
     }
 
     private func log(_ what: String) {
@@ -363,6 +428,7 @@ final class VideoPlayback: ObservableObject {
         // Leaving the app is not a pause either.
         guard WKApplication.shared().applicationState == .active else { return }
         readerPaused = true
+        startHold()
     }
 
     /// Loaded, and nothing happens: the headphones never answered, or the play was lost.
@@ -420,6 +486,7 @@ final class VideoPlayback: ObservableObject {
     /// background audio; `teardown` (the viewer closing) releases it.
     func stop() {
         rememberPlace(now: true)
+        dropHold("closed")
         wantsPlayback = false
         runs = false
         ticker?.cancel()
@@ -518,7 +585,7 @@ final class VideoPlayback: ObservableObject {
             commandTokens.append((command, token))
         }
         on("play", center.playCommand) { $0.resume() }
-        on("pause", center.pauseCommand) { $0.pauseByHand() }
+        on("pause", center.pauseCommand) { $0.pauseFromHeadphones() }
         on("play/pause", center.togglePlayPauseCommand) { $0.togglePlayPause() }
         center.skipForwardCommand.preferredIntervals = [15]
         center.skipBackwardCommand.preferredIntervals = [15]
@@ -537,9 +604,23 @@ final class VideoPlayback: ObservableObject {
         readerPaused = true
         runs = false
         checking?.cancel()
+        startHold()
         player.pause()
         // The system player writes its own entry on a pause too, and the next press has to come here.
         keepTitle()
+    }
+
+    /// While the silent hold runs the system may still count the sound as playing and send
+    /// "pause" for the next press. That press means play, unless the headphones have left.
+    private func pauseFromHeadphones() {
+        guard holdingSilence else { pauseByHand(); return }
+        Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 150_000_000)
+            guard let self, self.holdingSilence, self.wantsPlayback, !self.endedFlag, self.readerPaused,
+                  BackgroundAudio.hasHeadphones(fresh: true) else { return }
+            self.log("hold: pause press means play")
+            self.resume()
+        }
     }
 
     private var checking: Task<Void, Never>?
@@ -564,6 +645,7 @@ final class VideoPlayback: ObservableObject {
     }
 
     private func resume() {
+        dropHold("play")
         readerPaused = false
         runs = true
         defer { makeSureItPlays() }
@@ -600,7 +682,6 @@ final class VideoPlayback: ObservableObject {
             info[MPMediaItemPropertyArtist] = String(line.prefix(120))
         }
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info
-        MPNowPlayingInfoCenter.default().playbackState = player.timeControlStatus == .paused ? .paused : .playing
         for (command, _) in commandTokens where !command.isEnabled { command.isEnabled = true }
     }
 
@@ -623,6 +704,7 @@ final class VideoPlayback: ObservableObject {
     }
 
     func replay() {
+        dropHold("replay")
         runs = true
         endedFlag = false
         // Until the seek is done the player still tells the old time.
@@ -693,6 +775,7 @@ final class VideoPlayback: ObservableObject {
     private func interruption(_ type: AVAudioSession.InterruptionType?, goOn: Bool) {
         guard hasSound, wantsPlayback else { return }
         if type == .began {
+            dropHold("interrupted")
             interrupted = true
         } else if type == .ended, goOn, interrupted, !readerPaused, !endedFlag {
             resume()
