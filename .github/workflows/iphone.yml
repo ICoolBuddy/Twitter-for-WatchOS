@@ -61,6 +61,8 @@ jobs:
       - name: Build
         run: |
           mkdir -p build
+          # Starts while the app is built: a cold simulator timed out on the first launch (2026-12-24).
+          xcrun simctl boot "${{ steps.sim.outputs.udid }}" || true
           xcodebuild build-for-testing -project Perch.xcodeproj -scheme PerchPhoneUI -configuration Debug \
             -destination "platform=iOS Simulator,id=${{ steps.sim.outputs.udid }}" \
             -derivedDataPath build/dd -skipPackagePluginValidation CODE_SIGNING_ALLOWED=NO > build/build.log 2>&1 || {
@@ -72,6 +74,7 @@ jobs:
           SUITE: ${{ matrix.suite }}
         run: |
           set +e
+          xcrun simctl bootstatus "${{ steps.sim.outputs.udid }}" -b > build/boot.log 2>&1
           case "$SUITE" in test*) SUITE="PhoneScreensTests/$SUITE" ;; esac
           xcodebuild test-without-building -project Perch.xcodeproj -scheme PerchPhoneUI -configuration Debug \
             -destination "platform=iOS Simulator,id=${{ steps.sim.outputs.udid }}" \
