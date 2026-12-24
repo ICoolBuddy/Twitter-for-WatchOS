@@ -24,10 +24,10 @@ struct PerchWatchApp: App {
         // Logout clears the cached threads/profiles (they carry the account's like/follow
         // state). Saved posts and the image cache stay: the user decided (2026-11-18)
         // that downloads they made on purpose survive a logout.
-        AppModel.shared.onLogout = { OfflineCache.clear() }
+        AppModel.shared.onLogout = { OfflineCache.clear(); VideoStore.shared.clear() }
         // Cached threads/profiles are per account; a removed account's go with it.
         AppModel.shared.onActiveAccountChange = { OfflineCache.setNamespace($0) }
-        AppModel.shared.onAccountRemoved = { OfflineCache.clear(accountId: $0) }
+        AppModel.shared.onAccountRemoved = { OfflineCache.clear(accountId: $0); VideoStore.shared.clear() }
         // Until X answers, the count the face already shows.
         AppModel.shared.storedUnread = { id in
             guard PerchSettings.isOn(PerchSettings.checkNotifications),

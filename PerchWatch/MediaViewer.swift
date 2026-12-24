@@ -469,11 +469,11 @@ private struct MediaVideoPage: View {
             #if DEBUG
             // For the UI test SHOT13: where the video comes from, once it plays.
             if !playback.loading {
-                Text(playback.isStored ? "stored" : "network")
+                Text("source")
                     .font(.system(size: 6))
                     .opacity(0.02)
                     .allowsHitTesting(false)
-                    .accessibilityIdentifier("video.source")
+                    .accessibilityIdentifier(playback.isStored ? "video.source.stored" : "video.source.network")
             }
             #endif
 

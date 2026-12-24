@@ -38,7 +38,7 @@ struct NotificationsView: View {
             }
             .padding(.horizontal, Metrics.horizontalPadding)
         }
-        .pagedListChrome(list, onRefresh: { await list.refresh() },
+        .pagedListChrome(list, onRefresh: { await list.refresh(merge: true) },
                          profile: $profileTarget, media: $mediaTarget)
         .screenTitle("Notifications")
         // crown-lab measurement hook (DEBUG only): `probe.notifications`.
@@ -47,17 +47,19 @@ struct NotificationsView: View {
             configure()
             let configuration = list.configuration
             if list.isEmpty, let cached = await OfflineCache.loadAsync(CachedNotifications.self, name: cacheName) {
-                list.seed(cached.items, savedAt: cached.savedAt, configuration: configuration)
+                // Which ones are unread, X says anew: the stored marks are from last time.
+                let items = cached.items.map { n in var n = n; n.isUnread = false; return n }
+                list.seed(items, savedAt: cached.savedAt, configuration: configuration)
                 if !Task.isCancelled, cached.read == true { markedRead = true }
             }
-            if !Task.isCancelled, !list.hasLoadedFirstPage { await list.refresh() }
+            if !Task.isCancelled, !list.hasLoadedFirstPage { await list.refresh(merge: true) }
         }
         .onReceive(LaunchTarget.shared.newNotifications) { _ in
             if kind != .all {
                 kindRaw = NotificationKind.all.rawValue     // the task above loads it
                 markedRead = false
             } else if list.hasLoadedFirstPage, !list.isFetching {
-                Task { await list.refresh() }
+                Task { await list.refresh(merge: true) }
             }
         }
         .swipeBack()
@@ -109,9 +111,12 @@ struct NotificationsView: View {
         }
         let cacheName = self.cacheName
         let key = taskKey
-        list.onFirstPage = { items, top in
+        list.followsFirstPage = true
+        list.onFirstPage = { [weak list = self.list] items, top in
+            // The stored rows below X's page too: they are not fetched again next time.
+            let shown = Array((list?.items ?? items).prefix(40))
             if !items.isEmpty {
-                OfflineCache.save(CachedNotifications(items: Array(items.prefix(40)), savedAt: Date()), name: cacheName)
+                OfflineCache.save(CachedNotifications(items: shown, savedAt: Date()), name: cacheName)
             }
             if kind == .all { ComplicationPublisher.notificationsLoaded(items) }
             // New rows may be unread: the previous page being read says nothing about them.
@@ -126,7 +131,7 @@ struct NotificationsView: View {
                     UnreadAlerts.clear()
                     guard configuredKey == key else { return }
                     markedRead = true
-                    OfflineCache.save(CachedNotifications(items: Array(items.prefix(40)), savedAt: Date(), read: true),
+                    OfflineCache.save(CachedNotifications(items: shown, savedAt: Date(), read: true),
                                       name: cacheName)
                 }
             }

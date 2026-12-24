@@ -74,6 +74,9 @@ final class PagedList<Item: Identifiable & Hashable>: ObservableObject {
     private var waiting: [Item] = []
     /// Likes and bookmarks: X's first page decides the order and what is gone (`StoredList`).
     var followsFirstPage = false
+    /// With `followsFirstPage`: the last row X has sent since the list opened. The rows below
+    /// are from the store, and each further page goes over them the same way.
+    private var confirmedThrough: Item.ID?
     /// How many rows the last refresh brought; nil when it failed or was cancelled.
     private(set) var lastAdded: Int?
 
@@ -145,6 +148,7 @@ final class PagedList<Item: Identifiable & Hashable>: ObservableObject {
         items = []
         readerAt = nil
         waiting = []
+        confirmedThrough = nil
         lastAdded = nil
         cursor = nil
         topCursor = nil
@@ -200,6 +204,9 @@ final class PagedList<Item: Identifiable & Hashable>: ObservableObject {
                 items = fresh
             }
             if !keepCursor {
+                confirmedThrough = fresh.last?.id
+                // Nothing further down at X: nor can there be stored rows.
+                if followsFirstPage, page.cursor == nil, items.count > fresh.count { items = fresh }
                 cursor = page.cursor
                 reachedEnd = page.cursor == nil || page.items.isEmpty
                 stoppedAtCap = false
@@ -380,7 +387,20 @@ final class PagedList<Item: Identifiable & Hashable>: ObservableObject {
                     // in place instead of being skipped as a duplicate.
                     if let i = index[item.id] { current[i] = item } else { fresh.append(item) }
                 }
-                current.append(contentsOf: fresh)
+                if followsFirstPage, let end = confirmedThrough.flatMap({ position[$0] }) {
+                    // Over the stored rows, so what was un-marked elsewhere leaves here too.
+                    let head = Array(current[...end])
+                    let above = Set(head.map(\.id))
+                    let sent = dedupe(page.items).filter { skip?($0) != true && !above.contains($0.id) }
+                    if let last = sent.last {
+                        current = head + StoredList.merge(Array(current[(end + 1)...]), with: sent)
+                        confirmedThrough = last.id
+                    } else if page.cursor == nil || page.items.isEmpty {
+                        current = head
+                    }
+                } else {
+                    current.append(contentsOf: fresh)
+                }
                 items = current
                 if !fresh.isEmpty {
                     onPage?(fresh)
@@ -508,6 +528,24 @@ enum TimelineDiskCache {
             // Profile timelines are one file per visited user: keep the newest few.
             if case .profile = scope {
                 DiskWriter.trim(url.deletingLastPathComponent(), prefix: TimelineCacheScope.profilePrefix, keep: 30)
+            }
+        }
+    }
+
+    /// A post un-liked or un-bookmarked here must not come back from the stored list.
+    static func drop(tweet id: String, from scope: TimelineCacheScope) {
+        guard let url = url(scope) else { return }
+        DiskWriter.queue.async {
+            let stored = load(scope)
+            let kept = stored.filter { $0.tweets.first?.displayed.id != id }
+            guard kept.count < stored.count else { return }
+            if kept.isEmpty {
+                try? FileManager.default.removeItem(at: url)
+            } else if let d = try? JSONEncoder().encode(TimelinePage(items: kept)) {
+                let written = savedAt(scope)
+                try? d.write(to: url, options: .atomic)
+                // Still as old as it was ("updated 5m ago").
+                if let written { try? FileManager.default.setAttributes([.modificationDate: written], ofItemAtPath: url.path) }
             }
         }
     }

@@ -1227,11 +1227,15 @@ final class CrownRoutingTests: XCTestCase {
             guard openViewer(tile: "media.tile." + FixtureID.videoPost + ".0") else {
                 XCTFail("SHOT13: the video did not open"); return
             }
-            let source = element("video.source")
             let opened = Date()
-            guard source.waitForExistence(timeout: 40) else { XCTFail("SHOT13: the video never played"); return }
-            print("SHOT13 source=\(source.label) after \(Date().timeIntervalSince(opened))")
-            sources.append(source.label)
+            var source: String?
+            while source == nil, Date().timeIntervalSince(opened) < 40 {
+                source = ["stored", "network"].first { element("video.source." + $0).exists }
+                if source == nil { Thread.sleep(forTimeInterval: 0.3) }
+            }
+            guard let source else { XCTFail("SHOT13: the video never played"); return }
+            print("SHOT13 source=\(source) after \(Date().timeIntervalSince(opened))")
+            sources.append(source)
             Thread.sleep(forTimeInterval: 8)
             _ = closeViewer()
             settle()

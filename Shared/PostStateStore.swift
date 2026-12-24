@@ -77,6 +77,11 @@ final class PostStateStore: ObservableObject {
     /// session (nil = the tweet's own flags).
     func override(for id: String) -> State? { overrides[id] }
 
+    /// Whether the reader wants this post liked / bookmarked, also when that tap is from before
+    /// the app was closed and still waits for a connection. nil = no tap here.
+    func isLiked(_ id: String) -> Bool? { overrides[id]?.liked ?? known(.like, id) }
+    func isBookmarked(_ id: String) -> Bool? { overrides[id]?.bookmarked ?? known(.bookmark, id) }
+
     /// The optimistic state, unless the post object already carries the same
     /// flags (fresh data from X): then its newer counts are shown.
     func state(for t: XTweet) -> State {
@@ -164,6 +169,7 @@ final class PostStateStore: ObservableObject {
         s.liked.toggle()
         s.likeCount = max(0, s.likeCount + (s.liked ? 1 : -1))
         apply(s, to: t.id)
+        if !s.liked { dropStored(t.id, "likes") }
         request(key, on: s.liked, client: client)
     }
 
@@ -185,7 +191,13 @@ final class PostStateStore: ObservableObject {
         if confirmed[key] == nil { confirmed[key] = t.bookmarked }
         s.bookmarked.toggle()
         apply(s, to: t.id)
+        if !s.bookmarked { dropStored(t.id, "bookmarks") }
         request(key, on: s.bookmarked, client: client)
+    }
+
+    private func dropStored(_ id: String, _ list: String) {
+        guard let accountId else { return }
+        TimelineDiskCache.drop(tweet: id, from: .list(account: accountId, name: list))
     }
 
     private func apply(_ s: State, to id: String) {

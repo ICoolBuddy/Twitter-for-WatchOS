@@ -33,7 +33,40 @@ final class SavedCopyStore: ObservableObject {
     private init() {
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         load()
+        tidy()
     }
+
+    /// Once per launch: what an interrupted arrival left, the Watch's small copy next to the
+    /// iPhone's own, and videos of 1.1.4 that went into the backup.
+    private func tidy() {
+        guard !unread else { return }
+        let fm = FileManager.default
+        for name in present where name.hasPrefix(Self.arrivalPrefix) {
+            let file = directory.appendingPathComponent(name)
+            let made = (try? file.resourceValues(forKeys: [.creationDateKey]))?.creationDate ?? .distantPast
+            if Date().timeIntervalSince(made) > 3600 { try? fm.removeItem(at: file); present.remove(name) }
+        }
+        for attachment in posts.flatMap(\.attachments) { dropWatchCopy(of: attachment) }
+        for name in present { keepOutOfBackup(name) }
+    }
+
+    /// The iPhone's own file is here: the Watch's small one of the same is not needed.
+    private func dropWatchCopy(of attachment: SavedPost.Attachment) {
+        guard present.contains(attachment.name), let small = attachment.watchFile, present.contains(small) else { return }
+        try? FileManager.default.removeItem(at: directory.appendingPathComponent(small))
+        present.remove(small)
+    }
+
+    /// Hundreds of megabytes: not for the iPhone's backup.
+    private func keepOutOfBackup(_ name: String) {
+        guard name.hasSuffix(".mp4") else { return }
+        var file = directory.appendingPathComponent(name)
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        try? file.setResourceValues(values)
+    }
+
+    func has(_ name: String) -> Bool { present.contains(name) }
 
     private func load() {
         do {
@@ -83,7 +116,10 @@ final class SavedCopyStore: ObservableObject {
             guard let name, copies.files.contains(name) else { return }
             let target = directory.appendingPathComponent(name)
             try? FileManager.default.removeItem(at: target)
-            if (try? FileManager.default.moveItem(at: file, to: target)) != nil { present.insert(name) }
+            if (try? FileManager.default.moveItem(at: file, to: target)) != nil {
+                present.insert(name)
+                keepOutOfBackup(name)
+            }
         default: break
         }
     }
@@ -137,17 +173,14 @@ final class SavedCopyStore: ObservableObject {
 
     func downloaded(_ file: URL, name: String) {
         defer { try? FileManager.default.removeItem(at: file) }
+        if unread { load() }
         guard copies.files.contains(name) else { return }
-        var target = directory.appendingPathComponent(name)
+        let target = directory.appendingPathComponent(name)
         try? FileManager.default.removeItem(at: target)
         guard (try? FileManager.default.moveItem(at: file, to: target)) != nil else { return }
-        if name.hasSuffix(".mp4") {
-            // Hundreds of megabytes: not for the iPhone's backup.
-            var values = URLResourceValues()
-            values.isExcludedFromBackup = true
-            try? target.setResourceValues(values)
-        }
         present.insert(name)
+        keepOutOfBackup(name)
+        posts.flatMap(\.attachments).filter { $0.name == name }.forEach(dropWatchCopy)
     }
 
     /// The best file here: the iPhone's own, else the Watch's. nil: none yet.

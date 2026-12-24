@@ -62,11 +62,13 @@ struct TimelineListView: View {
     /// Likes/Bookmarks are "things I marked": a row the reader just un-marked must
     /// leave the list, even though `list.items` still holds it.
     private var visibleItems: [TimelineItem] {
-        guard kind == .likes || kind == .bookmarks else { return list.items }
-        return list.items.filter { item in
-            guard let t = item.tweets.first?.displayed,
-                  let o = posts.override(for: t.id) else { return true }
-            return kind == .likes ? o.liked : o.bookmarked
+        Self.marked(list.items, kind, posts)
+    }
+
+    private static func marked(_ items: [TimelineItem], _ kind: Kind, _ posts: PostStateStore) -> [TimelineItem] {
+        items.filter { item in
+            guard let id = item.tweets.first?.displayed.id else { return true }
+            return (kind == .likes ? posts.isLiked(id) : posts.isBookmarked(id)) ?? true
         }
     }
 
@@ -106,9 +108,11 @@ struct TimelineListView: View {
         }
         list.followsFirstPage = true
         let scope = self.scope
+        let kind = self.kind
+        let posts = self.posts
         list.onFirstPage = { [weak list = self.list] _, _ in
             guard let list, let scope else { return }
-            TimelineDiskCache.save(list.items, scope: scope)
+            TimelineDiskCache.save(Self.marked(list.items, kind, posts), scope: scope)
         }
         list.keepPicturesReady()
         list.skip = { $0.isFiller }

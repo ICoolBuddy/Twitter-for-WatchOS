@@ -35,6 +35,10 @@ final class StorageTests: XCTestCase {
         XCTAssertEqual(StoredList.merge(rows(5, 4, 3, 2, 1), with: rows(5, 3, 2)).map(\.id), [5, 3, 2, 1])
     }
 
+    func testAnOldRowMarkedAgainCostsNothing() {
+        XCTAssertEqual(StoredList.merge(rows(5, 4, 3, 2, 1), with: rows(1, 5, 4)).map(\.id), [1, 5, 4, 3, 2])
+    }
+
     func testAGapStartsAnew() {
         XCTAssertEqual(StoredList.merge(rows(3, 2, 1), with: rows(9, 8)).map(\.id), [9, 8])
         XCTAssertEqual(StoredList.merge(rows(3, 2, 1), with: []).map(\.id), [])

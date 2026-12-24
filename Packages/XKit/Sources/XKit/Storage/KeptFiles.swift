@@ -29,14 +29,20 @@ public enum KeptFiles {
     }
 }
 
-/// Puts a fresh first page over a stored list whose order X decides (likes, bookmarks).
+/// Puts a fresh page over a stored list whose order X decides (likes, bookmarks, notifications).
 public enum StoredList {
-    /// `fresh` is the truth down to the last row both have: what the store has above that row
-    /// and X no longer sends was removed elsewhere. Below it the stored rows stay. Nothing in
-    /// common means posts are missing in between: only the fresh page is shown.
+    /// `fresh` is the truth down to where it ends: what the store has above that row and X no
+    /// longer sends was removed elsewhere. Below it the stored rows stay. Nothing in common
+    /// means posts are missing in between: only the fresh page is shown.
+    ///
+    /// Where it ends = the last fresh row that is stored. Not the deepest stored row that is
+    /// fresh: an old post that is liked again moves to the top, and everything stored above its
+    /// old place would be lost.
     public static func merge<Item: Identifiable>(_ stored: [Item], with fresh: [Item]) -> [Item] {
         let ids = Set(fresh.map(\.id))
-        guard let last = stored.lastIndex(where: { ids.contains($0.id) }) else { return fresh }
+        var place: [Item.ID: Int] = [:]
+        for (i, item) in stored.enumerated() { place[item.id] = i }
+        guard let last = fresh.reversed().lazy.compactMap({ place[$0.id] }).first else { return fresh }
         return fresh + stored[(last + 1)...].filter { !ids.contains($0.id) }
     }
 }

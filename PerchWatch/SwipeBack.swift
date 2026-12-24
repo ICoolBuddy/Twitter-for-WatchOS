@@ -28,6 +28,8 @@ struct SwipeBack: ViewModifier {
 
     /// The settled offset (0 except for the frame that starts a settle animation).
     @State private var offsetX: CGFloat = 0
+    /// Going back: the page stays where the finger left it, and a second swipe does nothing.
+    @State private var popping = false
     /// The live drag: a gesture state, so the frame-by-frame movement does not
     /// write `@State` (and re-lay out the screen through a transaction) each frame.
     @GestureState private var dragDX: CGFloat = 0
@@ -60,24 +62,31 @@ struct SwipeBack: ViewModifier {
                         SwipeGuard.end()
                         let dx = horizontal(value) ?? 0
                         let go = dx > 55
-                        if go {
+                        if popping {
+                            return
+                        } else if go {
                             // A pushed screen pops by state: one mutation, so it cannot
                             // race the system's own pop. The pop animates the screen
                             // away from where the finger left it; snapping back to rest
                             // first read as a bounce.
                             offsetX = Self.shift(dx)
+                            popping = true
+                            // If the pop did not go through, never leave the screen
+                            // shifted with black beside it.
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
+                                popping = false
+                                settle()
+                            }
                             if let pop = popScreen {
                                 pop()
-                                // If the pop did not go through, never leave the screen
-                                // shifted with black beside it.
-                                DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { settle() }
                             } else {
                                 // A sheet's dismissal does not carry the offset.
                                 withAnimation(.easeOut(duration: 0.12)) { offsetX = 0 }
                                 dismiss()
                             }
-                        } else if dx > 0 {
-                            offsetX = Self.shift(dx)
+                        } else if value.translation.width > abs(value.translation.height) * 0.8, !SwipeGuard.isSliding {
+                            // Also a diagonal one: the page had followed the finger.
+                            offsetX = Self.shift(value.translation.width)
                             withAnimation(.easeOut(duration: 0.2)) { offsetX = 0 }
                         } else {
                             settle()
@@ -89,10 +98,10 @@ struct SwipeBack: ViewModifier {
                 guard !live else { return }
                 DispatchQueue.main.async {
                     SwipeGuard.end()
-                    settle()
+                    if !popping { settle() }
                 }
             }
-            .onAppear { offsetX = 0 }
+            .onAppear { offsetX = 0; popping = false }
             .onDisappear { offsetX = 0 }
     }
 

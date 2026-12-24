@@ -209,6 +209,15 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
+      # Last, so pictures and logs are uploaded all the same. A test that crashed the runner has
+      # no "failed" line, and a red test left the run green (2026-12-24).
+      - name: Every test passed
+        if: always()
+        run: |
+          grep -qE "^Test Case .* (passed|failed) \\(" build/crown.log || { echo "::error::no test ran"; exit 1; }
+          BAD=$(grep -E "error: -\\[|^Restarting after unexpected exit" build/crown.log | grep -v "keeps its recording" | sort -u || true)
+          if [ -n "$BAD" ]; then echo "$BAD" | cut -c1-300; echo "::error::a test failed or crashed"; exit 1; fi
+
   table:
     needs: crown
     if: always()

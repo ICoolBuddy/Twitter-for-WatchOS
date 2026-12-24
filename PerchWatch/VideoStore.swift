@@ -23,7 +23,8 @@ final class VideoStore {
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         return dir
     }()
-    private var loading: Set<String> = []
+    /// The one copy being loaded.
+    private var current: (id: String, task: Task<Void, Never>)?
 
     /// The kept file, marked as used now.
     func file(for id: String) -> URL? {
@@ -37,16 +38,34 @@ final class VideoStore {
     }
 
     /// - Parameter seconds: the video's length, to leave a long one alone before loading it.
-    func keep(_ id: String, from source: XVideoVariant, seconds: Double) {
-        guard !source.url.isFileURL, let folder, let target = url(id), loading.isEmpty,
+    /// - Returns: false when another one is still being loaded: ask again later.
+    func keep(_ id: String, from source: XVideoVariant, seconds: Double) -> Bool {
+        guard !source.url.isFileURL, let folder, let target = url(id),
               !FileManager.default.fileExists(atPath: target.path),
               !ProcessInfo.processInfo.isLowPowerModeEnabled,
-              Double(source.bitrate ?? 0) / 8 * seconds < Double(Self.videoBytes) else { return }
-        loading.insert(id)
-        Task {
+              Double(source.bitrate ?? 0) / 8 * seconds < Double(Self.videoBytes) else { return true }
+        guard current == nil else { return current?.id == id }
+        current = (id, Task {
             await Self.load(source.url, to: target, in: folder)
-            loading.remove(id)
-        }
+            if current?.id == id { current = nil }
+        })
+        return true
+    }
+
+    /// Another video starts: the link is for that one.
+    func makeWay(for id: String) {
+        guard let current, current.id != id else { return }
+        current.task.cancel()
+        self.current = nil
+    }
+
+    /// Logout or a removed account: what it watched may have been from a private account.
+    func clear() {
+        current?.task.cancel()
+        current = nil
+        guard let folder, let files = try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
+        else { return }
+        for file in files { try? FileManager.default.removeItem(at: file) }
     }
 
     private func url(_ id: String) -> URL? {
@@ -58,7 +77,7 @@ final class VideoStore {
         let fm = FileManager.default
         defer { try? fm.removeItem(at: file) }
         let size = (try? file.resourceValues(forKeys: [.fileSizeKey]))?.fileSize.map(Int64.init) ?? 0
-        guard (response as? HTTPURLResponse)?.statusCode == 200, size > 0, size <= videoBytes,
+        guard !Task.isCancelled, (response as? HTTPURLResponse)?.statusCode == 200, size > 0, size <= videoBytes,
               // Cut off: a file that ends early would play and then stop.
               response.expectedContentLength <= 0 || response.expectedContentLength == size else { return }
         let keys: Set<URLResourceKey> = [.fileSizeKey, .contentModificationDateKey]
@@ -70,6 +89,8 @@ final class VideoStore {
         for name in KeptFiles.toRemove(files, limit: totalBytes, incoming: size) {
             try? fm.removeItem(at: folder.appendingPathComponent(name))
         }
+        // watchOS may have emptied Caches, folder and all.
+        try? fm.createDirectory(at: folder, withIntermediateDirectories: true)
         try? fm.moveItem(at: file, to: target)
         try? fm.setAttributes([.modificationDate: Date()], ofItemAtPath: target.path)
     }

@@ -42,6 +42,9 @@ struct ProfileSheet: View {
                     // fired on a post pushed inside the sheet, so one swipe popped the
                     // post *and* dismissed the sheet.
                     .swipeBack()
+                    // Opened from a pushed page, the sheet inherits that page's way back: the
+                    // swipe then removed the page underneath instead of closing the sheet.
+                    .environment(\.popScreen, nil)
                     .navigationDestination(for: Route.self) { route in
                         // Same rule as the root stack: the system chevron is visible and
                         // the pop therefore uses watchOS' own transition instead of
