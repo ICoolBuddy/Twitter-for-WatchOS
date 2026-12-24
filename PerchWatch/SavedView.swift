@@ -9,6 +9,8 @@ struct SavedView: View {
     /// Bytes per post, filled only while the list is sorted by size.
     @State private var sizes: [String: Int64] = [:]
     @State private var largestFirst = false
+    /// A saved video opened from its tile, in the viewer the timeline uses.
+    @State private var viewer: MediaTarget?
 
     private var shown: [SavedStore.SavedPost] {
         guard largestFirst else { return store.items }
@@ -65,11 +67,9 @@ struct SavedView: View {
                 }
 
                 ForEach(shown) { post in
-                    NavigationLink(value: Route.savedPost(post.id)) {
-                        SavedRow(post: post, downloading: store.saving.contains(post.id),
-                                 size: largestFirst ? sizes[post.id].map(size) : nil)
-                    }
-                    .buttonStyle(.swipeSafe)
+                    SavedRow(post: post, downloading: store.saving.contains(post.id),
+                             onOpenMedia: { openMedia(post) },
+                             size: largestFirst ? sizes[post.id].map(size) : nil)
                     PostSeparator()
                 }
             }
@@ -87,12 +87,28 @@ struct SavedView: View {
         // crown-lab measurement hook (DEBUG only): `probe.saved`.
         .crownProbe("saved")
         .swipeBack()
+        .fullScreenCover(item: $viewer) { target in
+            MediaViewer(target: target, inCover: true)
+        }
+        // A tap on the watch face: what covers the screen it asked for closes.
+        .onReceive(LaunchTarget.shared.$requests.dropFirst()) { _ in viewer = nil }
+    }
+
+    /// The saved copy of a post's video or GIF, opened on its tile as in the feed (not the
+    /// post page). Photos keep the post link in the row; the post is still under the header,
+    /// text and quote.
+    private func openMedia(_ post: SavedStore.SavedPost) {
+        let tweet = post.tweet.displayed
+        let target = MediaTarget(media: tweet.media, startIndex: 0, title: tweet.author.name,
+                                 caption: tweet.text, saved: store.savedCopies(tweetID: post.id))
+        if target.hasVideo { viewer = target } else { MediaPresenter.shared.show(target) }
     }
 }
 
 private struct SavedRow: View {
     let post: SavedStore.SavedPost
     let downloading: Bool
+    let onOpenMedia: () -> Void
     private var store: SavedStore { .shared }
     var size: String? = nil
 
@@ -111,30 +127,58 @@ private struct SavedRow: View {
         VStack(alignment: .leading, spacing: 6) {
             // The feed's header (avatar, name, handle, time), not a compact variant:
             // the Saved list is a reading list and should look like the feed.
-            TweetHeader(tweet: tweet, localAvatar: SavedStore.shared.localAvatar(tweetID: tweet.id))
+            NavigationLink(value: Route.savedPost(post.id)) {
+                TweetHeader(tweet: tweet, localAvatar: SavedStore.shared.localAvatar(tweetID: tweet.id))
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.swipeSafe)
 
-            Text(tweet.text)
-                .font(.system(size: 19 * textScale, weight: boldText ? .semibold : .regular))
-                .lineLimit(8)
-                .fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: .infinity, alignment: .leading)
+            if !tweet.text.isEmpty {
+                NavigationLink(value: Route.savedPost(post.id)) {
+                    Text(tweet.text)
+                        .font(.system(size: 19 * textScale, weight: boldText ? .semibold : .regular))
+                        .lineLimit(8)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.swipeSafe)
+            }
 
             // The saved copy of the media: a photo's file, or the video's poster frame
             // (saved with it), so the tile is there offline too. A video keeps the
-            // feed's play glyph.
+            // feed's play glyph and opens in the viewer, as a feed video does; only
+            // the header, text and quote go to the saved post page.
             if let media = tweet.media.first {
                 if photosRaw == PhotoStyle.hidden.rawValue {
-                    HiddenMediaLabel(media: media).font(.system(size: 13 * textScale))
+                    NavigationLink(value: Route.savedPost(post.id)) {
+                        HiddenMediaLabel(media: media).font(.system(size: 13 * textScale))
+                    }
+                    .buttonStyle(.swipeSafe)
                 } else {
-                    MediaThumb(media: media,
-                               extraCount: tweet.media.count - 1,
-                               maxHeight: photosRaw == PhotoStyle.small.rawValue ? PhotoStyle.smallHeight : nil,
-                               localURL: SavedStore.shared.localPhoto(tweetID: tweet.id, index: 0))
+                    let thumb = MediaThumb(media: media,
+                                           extraCount: tweet.media.count - 1,
+                                           maxHeight: photosRaw == PhotoStyle.small.rawValue ? PhotoStyle.smallHeight : nil,
+                                           localURL: SavedStore.shared.localPhoto(tweetID: tweet.id, index: 0))
+                    if media.type == .photo {
+                        NavigationLink(value: Route.savedPost(post.id)) { thumb }
+                            .buttonStyle(.swipeSafe)
+                    } else {
+                        thumb
+                            .contentShape(Rectangle())
+                            .simultaneousGesture(TapGesture().onEnded { onOpenMedia() })
+                            .accessibilityElement()
+                            .accessibilityAddTraits(.isButton)
+                            .accessibilityLabel(media.type == .gif ? "Play saved GIF" : "Play saved video")
+                    }
                 }
             }
 
             if let quote = tweet.quotedTweet?.value {
-                QuotedTweetView(tweet: quote, hidesMedia: true)      // its picture is not saved
+                NavigationLink(value: Route.savedPost(post.id)) {
+                    QuotedTweetView(tweet: quote, hidesMedia: true)      // its picture is not saved
+                }
+                .buttonStyle(.swipeSafe)
             }
 
             if let size {
@@ -152,7 +196,6 @@ private struct SavedRow: View {
         }
         .padding(.vertical, 8)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .contentShape(Rectangle())
     }
 }
 
