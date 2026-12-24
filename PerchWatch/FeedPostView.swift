@@ -12,6 +12,8 @@ struct MediaTarget: Identifiable {
     /// The saved files behind `media` (same order), when the post is saved: opened
     /// instead of the network copies, online or not.
     var saved: [SavedCopy?] = []
+    /// The playlist: `media` is one video made of these.
+    var clips: [PlaylistClip] = []
     /// Opened from inside the profile sheet. Decided once, when it opens: the live sheet
     /// depth can change under a cover, and the viewer must not jump to another host.
     var inSheet = false

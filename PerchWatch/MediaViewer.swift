@@ -24,6 +24,8 @@ struct MediaViewer: View {
     var caption: String? = nil
     /// Saved files behind `media` (same order), shown instead of the network copies.
     var saved: [SavedCopy?] = []
+    /// The playlist's videos, played as the one in `media`.
+    var clips: [PlaylistClip] = []
     /// Dismiss handler (`nil` = the environment's `dismiss`).
     var onClose: (() -> Void)? = nil
     /// Presented as a `fullScreenCover`: hide the X and the clock watchOS draws on it.
@@ -46,12 +48,15 @@ struct MediaViewer: View {
 
     init(target: MediaTarget, onClose: (() -> Void)? = nil, inCover: Bool = false) {
         self.init(media: target.media, startIndex: target.startIndex, title: target.title,
-                  caption: target.caption, saved: target.saved, onClose: onClose, inCover: inCover)
+                  caption: target.caption, saved: target.saved, clips: target.clips, onClose: onClose,
+                  inCover: inCover)
     }
 
     init(media: [XMedia], startIndex: Int, title: String? = nil, caption: String? = nil,
-         saved: [SavedCopy?] = [], onClose: (() -> Void)? = nil, inCover: Bool = false) {
+         saved: [SavedCopy?] = [], clips: [PlaylistClip] = [], onClose: (() -> Void)? = nil,
+         inCover: Bool = false) {
         self.saved = saved
+        self.clips = clips
         self.media = media
         self.title = title
         self.caption = caption
@@ -108,7 +113,7 @@ struct MediaViewer: View {
     private var activePage: some View {
         if media.count == 1 {
             // One attachment is not a pager: no sideways swipe at all.
-            MediaPage(media: media[0], saved: copy(0), title: title, caption: caption, isActive: true,
+            MediaPage(media: media[0], saved: copy(0), clips: clips, title: title, caption: caption, isActive: true,
                       closing: closing,
                       zoomed: $zoomed)
                 .ignoresSafeArea()
@@ -250,6 +255,7 @@ struct MediaViewer: View {
 private struct MediaPage: View {
     let media: XMedia
     var saved: SavedCopy?
+    var clips: [PlaylistClip] = []
     var title: String?
     var caption: String?
     let isActive: Bool
@@ -263,8 +269,8 @@ private struct MediaPage: View {
             MediaPhotoPage(media: media, saved: saved?.file, isActive: isActive, closing: closing,
                            zoomed: $zoomed)
         case .video, .gif:
-            MediaVideoPage(media: media, saved: saved, title: title, caption: caption, isActive: isActive,
-                           closing: closing)
+            MediaVideoPage(media: media, saved: saved, clips: clips, title: title, caption: caption,
+                           isActive: isActive, closing: closing)
         }
     }
 }
@@ -422,6 +428,7 @@ private struct MediaVideoPage: View {
     let media: XMedia
     /// The saved video and its still: played from disk.
     var saved: SavedCopy?
+    var clips: [PlaylistClip] = []
     var title: String?
     var caption: String?
     let isActive: Bool
@@ -496,7 +503,7 @@ private struct MediaVideoPage: View {
             if closing { playback.stop() }
         }
         .onAppear {
-            if isActive, !closing { playback.start(source, title: title, caption: caption) }
+            if isActive, !closing { playback.start(source, title: title, caption: caption, clips: clips) }
         }
         .onDisappear {
             playback.teardown()
@@ -504,7 +511,7 @@ private struct MediaVideoPage: View {
         }
         .onChange(of: isActive) { _, active in
             if active, !closing {
-                playback.start(source, title: title, caption: caption)
+                playback.start(source, title: title, caption: caption, clips: clips)
             } else {
                 playback.stop()
             }

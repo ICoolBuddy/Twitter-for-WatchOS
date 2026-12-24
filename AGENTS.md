@@ -21,7 +21,7 @@ Last checked against the code: 2026-12-23 (`release-1.1`, version 1.1.2).
 ```
 Packages/XKit/     X client, parsers, request signing, endpoints, accounts, sync payload
 PerchWatch/        the Watch app: PerchWatchApp (root, pager, routes), HomeView + HomeFeedSetup (feeds), FeedPostView (rows, media presenter),
-                   PostDetailView, MediaViewer + VideoPlayback, PullToRefresh, SwipeBack, ScreenNavigation, SavedStore, WatchSettingsView,
+                   PostDetailView, MediaViewer + VideoPlayback, PullToRefresh, SwipeBack, ScreenNavigation, SavedStore, Playlist, WatchSettingsView,
                    BackgroundRefresh, UnreadAlerts, WatchSync
 PerchWidget/       complications: For You, Following, Notifications, Perch
 Shared/            compiled into both apps: AppModel, PagedList, PostStateStore, ImageLoader, LinkBudget, TweetViews, Settings, Glass, AppGroup,
@@ -47,6 +47,8 @@ endpoints.json     query IDs, feature flags, signer indices; identical copy in X
 - **Pull to refresh** is custom: watchOS accepts `.refreshable` but draws nothing. Finger and crown have separate thresholds, documented in `PullToRefresh.swift`.
 - `BackgroundAudio` owns the long-form session for all videos: ask at every video with sound and never look at the route first, because the Watch borrows headphones from the iPhone only when an app
   activates. A late answer counts; the session is released 20 s after the last video. Settings → Playback log tells what happened.
+- **Playlist** (Menu → Playlist): saved videos in the order they were tapped, joined by `JoinedVideos` (XKit, `AVMutableComposition`, no new file) into one item that always loops. `VideoPlayback` plays it like
+  any saved video; Now Playing names the clip that is on. watchOS has no `AVVideoComposition`: no size or rotation per clip.
 - `SwipeBack` goes back from anywhere on a pushed screen. Button and swipe both use `Navigator.back()`, which calls the page's own `dismiss`: `path.removeLast()` makes the page vanish at once, over black. `SwipeGuard` and `.swipeSafe` stop a tap that ends a swipe.
 - Buttons that Perch draws use `Glass`; titles use `ScreenTitle` (watchOS ignores tint on `navigationTitle`). Text follows `PerchSettings.textScale` and `boldText`.
 - Settings off means no work: with notifications off nothing may request them, with background refresh off Perch does not ask to be woken.
@@ -109,6 +111,7 @@ A new run on the same branch cancels the one in progress. Runs in parallel need 
 ## Watch scenarios
 Each has a doc comment in `CrownRoutingTests.swift`. Pick the ones the change can touch.
 - SHOT13: a video opened again plays from `VideoStore` (Caches, 200 MB in all, 40 MB each, longest unused goes first)
+- SHOT14: the playlist (`-PerchFixtureClips YES` saves three test clips of different shapes)
 - Crown: S1 cold start, S2-S6 pager and menu button, S7-S11 lists and posts, S12 S14 S21 media, S15 S16 profile sheet, S17-S20 S22 S23 menu lists, SP1-SP3 keeping the place
 - Refresh: SR1 crown at the top, SR2 finger, SR3 a spin into the top must not refresh, S38 up and down
 - Back and taps: S24-S29, S31. Watch face taps: S32, S33. Feeds after a switch or return: S34-S37

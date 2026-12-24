@@ -13,7 +13,7 @@ settings:
   base:
     SWIFT_VERSION: "5.0"
     SWIFT_STRICT_CONCURRENCY: minimal
-    MARKETING_VERSION: "1.1.8"
+    MARKETING_VERSION: "1.1.9"
     CURRENT_PROJECT_VERSION: "1"
     CODE_SIGN_STYLE: Manual
     DEVELOPMENT_TEAM: ""
@@ -63,7 +63,7 @@ targets:
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
       configs:
         Release:
-          EXCLUDED_SOURCE_FILE_NAMES: "PhoneDebug.swift SavedFixtures.swift PhoneFixtureClient.swift PhoneFixtures.swift FixtureXClient.swift *_*.json home_timeline.json notifications.json"
+          EXCLUDED_SOURCE_FILE_NAMES: "PhoneDebug.swift SavedFixtures.swift PhoneFixtureClient.swift PhoneFixtures.swift FixtureXClient.swift *_*.json home_timeline.json notifications.json clip-*.mp4 clip-*.jpg"
   PerchWatch:
     type: application
     platform: watchOS
@@ -116,7 +116,7 @@ targets:
         # here is additionally wrapped in #if DEBUG, so a stale project file can
         # never make a shipping build depend on it.
         Release:
-          EXCLUDED_SOURCE_FILE_NAMES: "PerchDebug.swift FixtureXClient.swift FixtureHarness.swift CrownProbe.swift *.json"
+          EXCLUDED_SOURCE_FILE_NAMES: "PerchDebug.swift FixtureXClient.swift FixtureHarness.swift CrownProbe.swift *.json clip-*.mp4 clip-*.jpg"
   # crown-lab: watchOS UI tests (Digital Crown routing). Debug only (the scheme
   # below runs it in Debug); it is not part of the Perch / PerchWatch schemes, so
   # their builds (CI `Build` + `Watch screens`) are unchanged.

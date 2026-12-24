@@ -75,6 +75,12 @@ struct MenuView: View {
                 }
                 .buttonStyle(.swipeSafeRow)
                 .accessibilityIdentifier("menu.saved")
+
+                NavigationLink(value: Route.playlist) {
+                    Label("Playlist", systemImage: "play.square.stack")
+                }
+                .buttonStyle(.swipeSafeRow)
+                .accessibilityIdentifier("menu.playlist")
             }
 
             if posts.pendingCount > 0 {

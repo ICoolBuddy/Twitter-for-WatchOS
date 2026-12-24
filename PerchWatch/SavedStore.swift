@@ -470,6 +470,13 @@ final class SavedStore: ObservableObject {
 
     // MARK: Index
 
+    #if DEBUG
+    /// `-PerchFixtureClips YES`: the test clips as saved videos.
+    func debugSave(_ posts: [SavedPost]) {
+        items = posts + items.filter { old in !posts.contains { $0.id == old.id } }
+    }
+    #endif
+
     /// The index could not be read at launch: read it now, below what was saved meanwhile.
     private func readAgain() {
         guard unread else { return }

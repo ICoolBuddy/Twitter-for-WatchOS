@@ -30,6 +30,32 @@ enum FixtureHarness {
         if ImageBench.enabled { TimelineDiskCache.clearAll() }
         let client = FixtureXClient(library: library, longPostFirst: screen == .longpost)
         AppModel.shared.installDebugSession(client: client, viewer: library.viewer)
+        if UserDefaults.standard.bool(forKey: "PerchFixtureClips") { saveClips() }
+    }
+
+    /// `-PerchFixtureClips YES`: three saved videos, wide, tall (silent) and square, 4 s each,
+    /// with a circle in them: an oval means the player stretched the picture.
+    private static func saveClips() {
+        let store = SavedStore.shared
+        let sizes = [(640, 360), (360, 640), (480, 480)]
+        let posts = sizes.enumerated().compactMap { i, size -> SavedPost? in
+            let id = "990000000000000000\(i + 1)"
+            for (kind, type) in [("video", "mp4"), ("poster", "jpg")] {
+                guard let file = Bundle.main.url(forResource: "clip-\(i + 1)", withExtension: type) else { return nil }
+                let target = store.directory.appendingPathComponent("\(kind)-\(id).\(type)")
+                try? FileManager.default.removeItem(at: target)
+                try? FileManager.default.copyItem(at: file, to: target)
+            }
+            let media = XMedia(id: "clip-\(i + 1)", type: .video,
+                               url: URL(string: "https://pbs.twimg.com/media/clip-\(i + 1).jpg")!,
+                               width: size.0, height: size.1, duration: 4)
+            let author = XUser(id: "clip-author-\(i + 1)", name: ["Wide", "Tall", "Square"][i], screenName: "clip\(i + 1)")
+            let tweet = XTweet(id: id, text: "Test video number \(i + 1)", author: author, createdAt: Date(), media: [media])
+            return SavedPost(tweet: tweet, savedAt: Date(), mediaFiles: [""], videoFile: "video-\(id).mp4",
+                             posterFile: "poster-\(id).jpg")
+        }
+        if posts.count < sizes.count { print("[perch-debug] test clips not found in the app bundle") }
+        store.debugSave(posts)
     }
 }
 

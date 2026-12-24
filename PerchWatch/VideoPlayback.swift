@@ -78,6 +78,12 @@ final class VideoPlayback: ObservableObject {
     /// Played from the copy on the Watch (`VideoStore`), not from the network.
     private(set) var isStored = false
     private var keepAsked = false
+    /// The playlist: these are played as one (`JoinedVideos`) and always start over.
+    private var clips: [PlaylistClip] = []
+    private var starts: [(second: Double, clip: PlaylistClip)] = []
+    private var joining: Task<Void, Never>?
+    /// The clip Now Playing names.
+    private var namedClip: String?
     /// The page is on screen. The audio session can take seconds to start (the route
     /// picker): a video that was swiped away meanwhile must not begin to play.
     private var wantsPlayback = false
@@ -87,7 +93,7 @@ final class VideoPlayback: ObservableObject {
 
     // MARK: Lifecycle
 
-    func start(_ media: XMedia, title: String? = nil, caption: String? = nil) {
+    func start(_ media: XMedia, title: String? = nil, caption: String? = nil, clips: [PlaylistClip] = []) {
         wantsPlayback = true
         if mediaId == media.id {
             readerPaused = false
@@ -137,7 +143,12 @@ final class VideoPlayback: ObservableObject {
         Self.chosenLevel[media.id] = level
         let stored = media.url.isFileURL ? nil : VideoStore.shared.file(for: media.id)
         isStored = stored != nil
-        player.replaceCurrentItem(with: AVPlayerItem(url: stored ?? levels[level].url))
+        self.clips = clips
+        if clips.isEmpty {
+            player.replaceCurrentItem(with: AVPlayerItem(url: stored ?? levels[level].url))
+        } else {
+            joinClips()
+        }
         player.volume = 1
         observeSystemVolume()
         isGIF = media.type == .gif
@@ -159,6 +170,29 @@ final class VideoPlayback: ObservableObject {
         log(isStored ? "open, stored" : "open")
         // Headphones can take many seconds to answer: `playIfStuck` does not wait for ever.
         askForSession()
+    }
+
+    /// Reading the files takes a moment. The audio session is asked for meanwhile; whichever
+    /// comes last starts the player.
+    private func joinClips() {
+        joining?.cancel()
+        starts = []
+        namedClip = nil
+        player.replaceCurrentItem(with: nil)
+        let clips = self.clips
+        joining = Task { [weak self] in
+            let movie = await JoinedVideos.make(clips.map(\.file))
+            guard !Task.isCancelled, let self else { return }
+            self.joining = nil
+            guard let movie else {
+                self.failed = "Videos unavailable"
+                return
+            }
+            self.starts = movie.starts.map { (second: $0.second, clip: clips[$0.index]) }
+            self.log("joined \(movie.starts.count) of \(clips.count)")
+            self.player.replaceCurrentItem(with: AVPlayerItem(asset: movie.asset))
+            if self.wantsPlayback, !self.readerPaused, !self.askingSession { self.player.play() }
+        }
     }
 
     private func askForSession() {
@@ -311,8 +345,12 @@ final class VideoPlayback: ObservableObject {
         duration = 0
         position = 0
         scrubTarget = nil
-        player.replaceCurrentItem(with: AVPlayerItem(url: levels[level].url))
-        player.play()
+        if clips.isEmpty {
+            player.replaceCurrentItem(with: AVPlayerItem(url: levels[level].url))
+            player.play()
+        } else {
+            joinClips()
+        }
         startTicker()
     }
 
@@ -324,6 +362,10 @@ final class VideoPlayback: ObservableObject {
         BackgroundAudio.release(holder)
         retryTask?.cancel()
         retryTask = nil
+        joining?.cancel()
+        joining = nil
+        clips = []
+        starts = []
         player.replaceCurrentItem(with: nil)
         mediaId = nil
         askingSession = false
@@ -376,8 +418,13 @@ final class VideoPlayback: ObservableObject {
         guard hasSound, wantsPlayback else { return }
         let now = Date()
         let lost = MPNowPlayingInfoCenter.default().nowPlayingInfo?[MPMediaItemPropertyTitle] == nil
-        guard force || lost || now.timeIntervalSince(lastNowPlaying) > 4 else { return }
+        // In the playlist: the author and text of the video that is on right now.
+        let clip = (starts.last { $0.second <= position + 0.05 } ?? starts.first)?.clip
+        guard force || lost || clip?.id != namedClip || now.timeIntervalSince(lastNowPlaying) > 4 else { return }
         lastNowPlaying = now
+        namedClip = clip?.id
+        let title = clip?.author ?? self.title
+        let caption = clip?.text ?? self.caption
         var info: [String: Any] = [
             MPMediaItemPropertyTitle: title ?? "Video",
             MPNowPlayingInfoPropertyElapsedPlaybackTime: position,
@@ -429,7 +476,7 @@ final class VideoPlayback: ObservableObject {
 
     private var isGIF = false
     /// Read at the end, so the setting also counts for a video that is already playing.
-    private var loops: Bool { isGIF || PerchSettings.isOn(PerchSettings.loopVideos) }
+    private var loops: Bool { isGIF || !clips.isEmpty || PerchSettings.isOn(PerchSettings.loopVideos) }
     private var observers: [NSObjectProtocol] = []
 
     /// Here and not in the view: a view does not have to be up to date in the background.

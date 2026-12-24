@@ -835,6 +835,8 @@ struct RouteView: View {
             SavedView()
         case .savedPost(let id):
             SavedDetailView(id: id)
+        case .playlist:
+            PlaylistView()
         case .search:
             SearchView()
         case .settings:

@@ -50,6 +50,8 @@ enum Route: Hashable {
     /// One saved post (by tweet id): a route like every other pushed screen, so the
     /// corner back, the swipe and the system chevron all pop the same stack.
     case savedPost(String)
+    /// Saved videos played as one.
+    case playlist
     case settings
     case settingsPage(SettingsPage)
     case debugLog

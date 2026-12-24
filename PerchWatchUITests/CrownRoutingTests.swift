@@ -1243,6 +1243,51 @@ final class CrownRoutingTests: XCTestCase {
         XCTAssertEqual(sources.dropFirst().filter { $0 == "stored" }.count, 2, "played from: \(sources)")
     }
 
+    /// SHOT14: the playlist. Picks square, wide, tall; plays them as one for longer than they
+    /// last (12 s), so the pictures show every shape and the start over; closes; the choice is
+    /// still there after a relaunch.
+    func test74_playlist() {
+        guard Self.selected("SHOT14") else { return }
+        func row(_ n: Int) -> XCUIElement { element("playlist.clip.990000000000000000\(n)/0") }
+        launch(extra: ["-PerchFixtureClips", "YES"])
+        guard pushFromMenu("menu.playlist", probe: "playlist"), row(1).waitForExistence(timeout: 10) else {
+            XCTFail("SHOT14: the playlist did not open"); return
+        }
+        // Left over from an earlier run on the same simulator.
+        for n in 1...3 where row(n).isSelected { row(n).tap(); settle() }
+        shot("140-nothing-picked")
+        for n in [3, 1, 2] {
+            for _ in 0..<4 where !row(n).isHittable { nudge() }
+            row(n).tap()
+            settle()
+            XCTAssertTrue(row(n).isSelected, "SHOT14: clip \(n) was not picked")
+        }
+        shot("141-picked-bottom")
+        app.swipeDown(); settle()
+        shot("142-picked-top")
+        let play = element("playlist.play")
+        guard play.waitForExistence(timeout: 5) else { XCTFail("SHOT14: no Play button"); return }
+        play.tap()
+        guard element("video.source.network").waitForExistence(timeout: 30) else {
+            shot("143-never-played"); XCTFail("SHOT14: it never played"); return
+        }
+        let began = Date()
+        for i in 0..<18 {
+            shot(String(format: "143-play-%02d-at-%.1f", i, Date().timeIntervalSince(began)))
+            Thread.sleep(forTimeInterval: 0.9)
+        }
+        _ = closeViewer()
+        settle()
+        XCTAssertTrue(onScreen("playlist"), "SHOT14: closing the video did not return to the playlist")
+        app.terminate()
+        launch(extra: ["-PerchFixtureClips", "YES"])
+        guard pushFromMenu("menu.playlist", probe: "playlist"), row(1).waitForExistence(timeout: 10) else {
+            XCTFail("SHOT14: the playlist did not open again"); return
+        }
+        for n in 1...3 { XCTAssertTrue(row(n).isSelected, "SHOT14: clip \(n) was forgotten") }
+        shot("144-after-relaunch")
+    }
+
     /// SHOT8: the loading light, on Notifications (its title is the widest). The last line
     /// fails on purpose: Xcode keeps the screen recording of failed tests only.
     func test67_loadingShots() {
@@ -1706,6 +1751,7 @@ final class CrownRoutingTests: XCTestCase {
         "menu.notifications": "Notifications",
         "menu.bookmarks": "Bookmarks",
         "menu.saved": "Saved",
+        "menu.playlist": "Playlist",
     ]
 
     /// Finds a row by slow half-screen drags from the top: a flick skips rows, and a
