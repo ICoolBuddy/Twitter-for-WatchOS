@@ -51,6 +51,55 @@ final class PhoneScreensTests: PhoneUITestCase {
         XCTAssertTrue(textContaining(app, ["first tomatoes"]).waitForNonExistence(timeout: 5), "still listed")
     }
 
+    /// DIAGNOSTIC: which part of the page causes which audit finding.
+    @MainActor
+    func testDiagAudit() {
+        for off in ["none", "arriving", "header", "menu", "text", "media", "quote", "header,menu,text,quote", "header,text,media,quote,arriving"] {
+            let app = launch(open: "saved", watchLink: "upToDate", extra: ["-PerchSavedOff", off])
+            RunLoop.current.run(until: Date().addingTimeInterval(3))
+            shot("diag-off-\(off.replacingOccurrences(of: ",", with: "+"))", settle: 0.2)
+            if off == "none" { print("DIAG TREE\n" + app.debugDescription) }
+            do {
+                try app.performAccessibilityAudit(for: [.hitRegion, .textClipped]) { issue in
+                    print("DIAG off=\(off) | \(issue.compactDescription) | \(issue.detailedDescription) | \(issue.element?.debugDescription.prefix(200) ?? "nil")")
+                    return true
+                }
+                print("DIAG off=\(off) | audit finished")
+            } catch { print("DIAG off=\(off) | audit error \(error.localizedDescription)") }
+            app.terminate()
+        }
+    }
+
+    /// DIAGNOSTIC: where "More" is, and whether it can be tapped, before and after the photo viewer.
+    @MainActor
+    func testDiagMore() {
+        let app = launch(open: "saved", watchLink: "upToDate")
+        let photo = button(app, any: ["Cherry tomatoes ripening on a sunny balcony"])
+        XCTAssertTrue(photo.waitForExistence(timeout: 15), "no photo")
+        func report(_ when: String) {
+            for b in app.buttons.matching(labelPredicate(["More"])).allElementsBoundByIndex {
+                print("DIAG MORE \(when) | \(b.identifier) | \(b.frame) | hittable \(b.isHittable)")
+            }
+            print("DIAG MORE \(when) | photo \(photo.frame) | hittable \(photo.isHittable)")
+        }
+        RunLoop.current.run(until: Date().addingTimeInterval(2))
+        report("before")
+        photo.tap()
+        let close = button(app, any: ["Done", "Close"])
+        XCTAssertTrue(close.waitForExistence(timeout: 10), "the photo did not open")
+        close.tap()
+        _ = close.waitForNonExistence(timeout: 5)
+        report("after")
+        RunLoop.current.run(until: Date().addingTimeInterval(4))
+        report("after 4 s")
+        shot("diag-after-viewer")
+        print("DIAG TREE AFTER\n" + app.debugDescription)
+        // A real touch on the dots as drawn, not on the reported frame.
+        app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: 362, dy: 213)).tap()
+        print("DIAG MORE menu opened by touch: \(button(app, any: ["Open on X"]).waitForExistence(timeout: 5))")
+        shot("diag-menu-by-touch")
+    }
+
     @MainActor
     func testSavedPageEmpty() {
         let app = launch(open: "saved", watchLink: "upToDate", extra: ["-PerchSavedEmpty", "YES"])

@@ -11,6 +11,8 @@ struct SavedPage: View {
     @State private var opened: URL?
     @State private var beside: [URL] = []
     @State private var removing: SavedPost?
+    /// DIAGNOSTIC: parts of the page to leave out.
+    private static let off = Set((UserDefaults.standard.string(forKey: "PerchSavedOff") ?? "").split(separator: ",").map(String.init))
 
     var body: some View {
         Group {
@@ -44,7 +46,7 @@ struct SavedPage: View {
 
     private var list: some View {
         List {
-            if store.arriving > 0 {
+            if store.arriving > 0, !Self.off.contains("arriving") {
                 Text(store.arriving == 1 ? "1 file is still coming from your Watch."
                      : "\(store.arriving) files are still coming from your Watch.")
                     .font(.subheadline)
@@ -59,8 +61,10 @@ struct SavedPage: View {
         let tweet = post.tweet.displayed
         return VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .top, spacing: 8) {
-                TweetHeader(tweet: tweet, localAvatar: store.url(post.avatarFile))
-                Menu {
+                if !Self.off.contains("header") {
+                    TweetHeader(tweet: tweet, localAvatar: store.url(post.avatarFile))
+                }
+                if !Self.off.contains("menu") { Menu {
                     if let link = Self.link(tweet) {
                         Button("Open on X", systemImage: "safari") { openURL(link) }
                         ShareLink("Share", item: link)
@@ -74,12 +78,13 @@ struct SavedPage: View {
                 }
                 .accessibilityLabel("More")
                 .accessibilityIdentifier("saved-more-\(post.id)")
+                }
             }
-            if !tweet.text.isEmpty {
+            if !tweet.text.isEmpty, !Self.off.contains("text") {
                 Text(tweet.text).fixedSize(horizontal: false, vertical: true)
             }
-            media(post)
-            if let quote = tweet.quotedTweet?.value {
+            if !Self.off.contains("media") { media(post) }
+            if let quote = tweet.quotedTweet?.value, !Self.off.contains("quote") {
                 QuotedTweetView(tweet: quote, hidesMedia: true)      // its picture is not saved
             }
         }
