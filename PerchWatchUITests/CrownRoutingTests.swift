@@ -1203,7 +1203,7 @@ final class CrownRoutingTests: XCTestCase {
         for row in ["likes", "bookmarks", "notifications"] {
             for speed in [900, 2500, 6000] {
                 if !onScreen("menu") { _ = tap("chrome.menuToggle"); settle() }
-                guard slowScrollTap("menu." + row, label: Self.menuLabels["menu." + row], fromTop: false),
+                guard slowScrollTap("menu." + row, label: Self.menuLabels["menu." + row]),
                       probe(row).waitForExistence(timeout: 10) else { XCTFail("SHOT12: no \(row)"); continue }
                 Thread.sleep(forTimeInterval: 1.5)
                 let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.55))

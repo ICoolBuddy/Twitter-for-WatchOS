@@ -36,9 +36,12 @@ struct SwipeBack: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .offset(x: offsetX + dragDX)
+            // One or the other, never the sum: at the end of a swipe both are set for a moment,
+            // and twice the distance threw the page off the screen at once. The pop then ran
+            // over black (recorded with SHOT12, 2026-12-24).
+            .offset(x: dragLive ? dragDX : offsetX)
             .simultaneousGesture(
-                DragGesture(minimumDistance: 25)
+                DragGesture(minimumDistance: Self.recognised)
                     .updating($dragLive) { _, live, _ in live = true }
                     .updating($dragDX) { value, state, _ in
                         let dx = value.translation.width
@@ -47,7 +50,7 @@ struct SwipeBack: ViewModifier {
                         // horizontal drag (a loose 0.8 rule), so dragging back left
                         // returns the screen instead of freezing half-shifted. A
                         // vertical scroll still never moves the screen.
-                        if dx > 0, dx > dy * 0.8, !SwipeGuard.isSliding { state = min(dx, 140) } else { state = 0 }
+                        if dx > 0, dx > dy * 0.8, !SwipeGuard.isSliding { state = Self.shift(dx) } else { state = 0 }
                     }
                     .onChanged { value in
                         // Guard the taps under the finger while a horizontal swipe is on.
@@ -62,7 +65,7 @@ struct SwipeBack: ViewModifier {
                             // race the system's own pop. The pop animates the screen
                             // away from where the finger left it; snapping back to rest
                             // first read as a bounce.
-                            offsetX = dx
+                            offsetX = Self.shift(dx)
                             if let pop = popScreen {
                                 pop()
                                 // If the pop did not go through, never leave the screen
@@ -74,7 +77,7 @@ struct SwipeBack: ViewModifier {
                                 dismiss()
                             }
                         } else if dx > 0 {
-                            offsetX = dx
+                            offsetX = Self.shift(dx)
                             withAnimation(.easeOut(duration: 0.2)) { offsetX = 0 }
                         } else {
                             settle()
@@ -98,8 +101,14 @@ struct SwipeBack: ViewModifier {
         guard enabled, !SwipeGuard.isSliding else { return nil }
         let dx = value.translation.width
         guard dx > 25, dx > abs(value.translation.height) * 3 else { return nil }
-        return min(dx, 140)
+        return dx
     }
+
+    /// How far the page moves for a finger that moved `dx`: from zero once the drag is
+    /// recognised (it used to start with a jump of 25 pt), and all the way (it used to stop
+    /// dead at 140 pt while a fast finger went on).
+    private static func shift(_ dx: CGFloat) -> CGFloat { max(0, dx - recognised) }
+    private static let recognised: CGFloat = 25
 
     private func settle() {
         guard offsetX != 0 else { return }
