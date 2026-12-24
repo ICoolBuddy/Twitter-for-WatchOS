@@ -54,13 +54,15 @@ final class VideoPlayback: ObservableObject {
     private var caption: String?
     private var commandTokens: [(MPRemoteCommand, Any)] = []
     private var lastNowPlaying = Date.distantPast
-    private var backgroundSession = false
+    /// The sound may go on outside the app, right now.
+    private var backgroundSession: Bool { BackgroundAudio.isReady }
+    private var wasReady = false
+    private let holder = UUID()
     /// It has sound, so watchOS shows it in Now Playing, with or without our title.
     private var hasSound = false
     /// Between asking for the audio session and its answer.
     private var askingSession = false
-    private var askedAt = Date.distantPast
-    /// Which question an answer belongs to: one that was given up can still be answered.
+    /// Which question an answer belongs to.
     private var question = 0
     /// The reader pressed pause. Everything else that stops the player (the audio session
     /// changing, a call, Siri) is not their wish, and the video goes on afterwards.
@@ -70,12 +72,12 @@ final class VideoPlayback: ObservableObject {
     private var stuckSince: Date?
     private var joinAttempts = 0
     private var lastJoin = Date.distantPast
+    /// "No" twice (the route picker closed): do not ask at every Play.
+    private var refusals = 0
     private var titleTask: Task<Void, Never>?
     /// Played from the copy on the Watch (`VideoStore`), not from the network.
     private(set) var isStored = false
     private var keepAsked = false
-    /// Its number, so closing an old video never silences the one opened after it.
-    private var sessionToken = 0
     /// The page is on screen. The audio session can take seconds to start (the route
     /// picker): a video that was swiped away meanwhile must not begin to play.
     private var wantsPlayback = false
@@ -123,6 +125,8 @@ final class VideoPlayback: ObservableObject {
         }
         hasSound = media.type == .video
         joinAttempts = 0
+        refusals = 0
+        wasReady = false
         lastJoin = .distantPast
         keepAsked = false
         readerPaused = false
@@ -152,30 +156,24 @@ final class VideoPlayback: ObservableObject {
             player.play()
             return
         }
-        let id = media.id
+        log(isStored ? "open, stored" : "open")
         // Headphones can take many seconds to answer: `playIfStuck` does not wait for ever.
-        askForSession(id)
+        askForSession()
     }
 
-    private func askForSession(_ id: String) {
+    private func askForSession() {
+        guard hasSound, let id = mediaId else { return }
         askingSession = true
-        askedAt = Date()
         question += 1
         let asked = question
-        BackgroundAudio.activate { [weak self] background, token in
-            guard let self, self.mediaId == id else {
-                // The viewer went away while the session was still activating (the
-                // route picker can take seconds): nothing else would ever turn it off.
-                if background { BackgroundAudio.deactivate(token) }
-                return
-            }
-            guard self.question == asked else { return }
+        setPolicy()
+        BackgroundAudio.hold(holder) { [weak self] ok in
+            guard let self, self.mediaId == id, self.question == asked else { return }
             self.askingSession = false
-            self.backgroundSession = background
-            self.sessionToken = token
-            // Left to itself the system pauses a video when its app leaves the screen, also
-            // with a background audio session (owner, 2026-12-24).
-            self.player.audiovisualBackgroundPlaybackPolicy = background ? .continuesIfPossible : .automatic
+            self.lastJoin = Date()
+            if !ok { self.refusals += 1 }
+            self.noticeSession()
+            self.setPolicy()
             guard self.wantsPlayback else { return }
             if !self.endedFlag, !self.readerPaused { self.player.play() }
             self.registerRemoteCommands()
@@ -183,11 +181,40 @@ final class VideoPlayback: ObservableObject {
         }
     }
 
+    /// Left to itself the system pauses a video when its app leaves the screen, also with a
+    /// background audio session (owner, 2026-12-24). While the answer is open: hope for yes.
+    private func setPolicy() {
+        let policy: AVPlayerAudiovisualBackgroundPlaybackPolicy =
+            askingSession || backgroundSession ? .continuesIfPossible : .automatic
+        if player.audiovisualBackgroundPlaybackPolicy != policy { player.audiovisualBackgroundPlaybackPolicy = policy }
+    }
+
+    /// Headphones came or went while the session is active.
+    private func noticeSession() {
+        let ready = backgroundSession
+        guard ready != wasReady else { return }
+        wasReady = ready
+        setPolicy()
+        if ready { keepTitle() }
+    }
+
+    private func log(_ what: String) {
+        guard hasSound else { return }
+        let status = switch player.timeControlStatus {
+        case .paused: "paused"
+        case .playing: "playing"
+        case .waitingToPlayAtSpecifiedRate: "waiting"
+        @unknown default: "?"
+        }
+        PlaybackLog.add("\(what): \(status) at \(Int(position)) s, background \(backgroundSession ? "yes" : askingSession ? "asked" : "no")"
+            + "\(loading ? ", loading" : "")\(readerPaused ? ", by hand" : ""), \(BackgroundAudio.route)")
+    }
+
     /// The player stopped by itself or by the reader's hand (the system player does not say).
     private func noticePause() {
         guard player.timeControlStatus == .paused, !endedFlag, !interrupted, !loading else { return }
         // A session being set up stops the player for a moment.
-        if askingSession, joinAttempts == 0 || Date().timeIntervalSince(askedAt) < 1.5 { return }
+        if askingSession, Date().timeIntervalSince(BackgroundAudio.askedAt) < 1.5 { return }
         // Leaving the app is not a pause either.
         guard WKApplication.shared().applicationState == .active else { return }
         readerPaused = true
@@ -201,25 +228,19 @@ final class VideoPlayback: ObservableObject {
         stuckSince = since
         guard Date().timeIntervalSince(since) > (askingSession ? 3 : 2) else { return }
         stuckSince = nil
-        // Without the headphones' session, then; `joinBackgroundIfPossible` asks again.
-        if askingSession {
-            BackgroundAudio.abandon()
-            question += 1
-            askingSession = false
-            lastJoin = Date()
-        }
+        // Without the headphones, then; their answer still counts when it comes.
+        if askingSession { BackgroundAudio.playMeanwhile() }
         player.playImmediately(atRate: 1)
     }
 
-    /// The route is only certain once sound is playing: headphones that connect a moment
-    /// later were taken for "none", and the video then stopped with the app and stood in
-    /// Now Playing without a title.
+    /// The answer was no, and now there are headphones.
     private func joinBackgroundIfPossible() {
-        guard hasSound, !backgroundSession, !askingSession, wantsPlayback, isPlaying, let mediaId,
-              joinAttempts < 3, Date().timeIntervalSince(lastJoin) > 3, BackgroundAudio.isPossible else { return }
+        guard hasSound, !backgroundSession, !askingSession, wantsPlayback, isPlaying,
+              joinAttempts < 3, Date().timeIntervalSince(lastJoin) > 3,
+              BackgroundAudio.isWanted, BackgroundAudio.hasHeadphones() else { return }
         joinAttempts += 1
         lastJoin = Date()
-        askForSession(mediaId)
+        askForSession()
     }
 
     /// The system player writes its own Now Playing entry, without a title, when a video starts
@@ -297,7 +318,10 @@ final class VideoPlayback: ObservableObject {
 
     /// Called by the view when the page goes away for good.
     func teardown() {
+        log("closed")
         stop()
+        question += 1
+        BackgroundAudio.release(holder)
         retryTask?.cancel()
         retryTask = nil
         player.replaceCurrentItem(with: nil)
@@ -310,10 +334,6 @@ final class VideoPlayback: ObservableObject {
         volumeObservation?.invalidate()
         volumeObservation = nil
         clearNowPlaying()
-        if backgroundSession {
-            backgroundSession = false
-            BackgroundAudio.deactivate(sessionToken)
-        }
     }
 
     // MARK: Now Playing (watch Now Playing app, Bluetooth controls)
@@ -345,10 +365,10 @@ final class VideoPlayback: ObservableObject {
     private func resume() {
         readerPaused = false
         // A call or Siri ended the session: without a new one the sound stays off.
-        if interrupted, backgroundSession, let mediaId {
+        if interrupted, hasSound {
             interrupted = false
             if endedFlag { replay() }
-            askForSession(mediaId)
+            askForSession()
         } else if endedFlag { replay() } else { player.play() }
     }
 
@@ -434,6 +454,7 @@ final class VideoPlayback: ObservableObject {
             Task { @MainActor in
                 // The last chance to write before the app may be suspended.
                 self?.updateNowPlaying(force: true)
+                self?.log("left Perch")
                 self?.goOnInBackground()
             }
         })
@@ -460,13 +481,18 @@ final class VideoPlayback: ObservableObject {
     /// Should the system have paused it all the same: what the reader did by hand with Play
     /// in Now Playing. A video they had paused themselves stays paused.
     private func goOnInBackground() {
-        guard backgroundSession, wantsPlayback, isPlaying else { return }
+        guard hasSound, wantsPlayback, !readerPaused, !endedFlag else { return }
         Task { [weak self] in
-            try? await Task.sleep(nanoseconds: 500_000_000)
-            guard let self, self.backgroundSession, self.wantsPlayback, !self.endedFlag,
-                  self.player.timeControlStatus == .paused else { return }
-            self.player.play()
-            self.updateNowPlaying(force: true)
+            for pause in [500_000_000, 1_000_000_000, 2_500_000_000] as [UInt64] {
+                try? await Task.sleep(nanoseconds: pause)
+                guard let self, self.wantsPlayback, !self.endedFlag, !self.readerPaused, !self.interrupted,
+                      WKApplication.shared().applicationState != .active else { return }
+                self.log("outside")
+                if self.backgroundSession, self.player.timeControlStatus == .paused {
+                    self.player.play()
+                    self.updateNowPlaying(force: true)
+                }
+            }
         }
     }
 
@@ -563,11 +589,16 @@ final class VideoPlayback: ObservableObject {
         if isPlaying != playing {
             isPlaying = playing
             if playing {
+                let again = readerPaused || interrupted
                 readerPaused = false
                 interrupted = false
                 keepTitle()
+                log("plays")
+                // Pressed Play again: the headphones may have gone back to the iPhone.
+                if again, !askingSession, !backgroundSession, refusals < 2 { askForSession() }
             } else {
                 noticePause()
+                log("stopped")
                 updateNowPlaying(force: true)
             }
         } else {
@@ -585,6 +616,7 @@ final class VideoPlayback: ObservableObject {
         // sees the player's black frame.
         if loading, playing, now > 0.15 { loading = false }
 
+        if hasSound { noticeSession() }
         if playing { joinBackgroundIfPossible() }
         if !loading, !isStored, !keepAsked, let mediaId, length.isFinite, length > 0,
            bufferedSeconds(item) >= length - 0.5, let level = Self.chosenLevel[mediaId], levels.indices.contains(level) {
@@ -606,77 +638,5 @@ final class VideoPlayback: ObservableObject {
         item.loadedTimeRanges.compactMap { $0.timeRangeValue }
             .map { CMTimeGetSeconds($0.start) + CMTimeGetSeconds($0.duration) }
             .max() ?? 0
-    }
-}
-
-/// The long-form audio session that lets a video keep playing in the
-/// background (watchOS routes it to Bluetooth headphones/speakers and shows
-/// its own route picker when none is connected).
-@MainActor
-enum BackgroundAudio {
-    /// Background video is on, and headphones are connected right now.
-    static var isPossible: Bool {
-        let bluetooth: Set<AVAudioSession.Port> = [.bluetoothA2DP, .bluetoothLE, .bluetoothHFP]
-        return UserDefaults.standard.bool(forKey: PerchSettings.backgroundVideo)
-            && AVAudioSession.sharedInstance().currentRoute.outputs.contains { bluetooth.contains($0.portType) }
-    }
-
-    /// Calls `then(true)` once the long-form session is active, or `then(false)`
-    /// when background playback is off or could not start (the reader closed
-    /// the route picker, no Bluetooth output): the video then plays as before,
-    /// in the foreground only.
-    static func activate(then: @escaping @MainActor (Bool, Int) -> Void) {
-        let session = AVAudioSession.sharedInstance()
-        // Long-form audio needs headphones: without them watchOS can ask where to play before
-        // a ten-second clip starts. Then the Watch itself plays it, at once.
-        guard isPossible else {
-            then(false, 0)
-            return
-        }
-        do {
-            try session.setCategory(.playback, mode: .default, policy: .longFormAudio, options: [])
-        } catch {
-            then(false, 0)
-            return
-        }
-        // Only a real request counts, or the session of the one before would never be released.
-        newest += 1
-        let token = newest
-        session.activate(options: []) { ok, _ in
-            Task { @MainActor in
-                if abandoned.remove(token) != nil {
-                    // Not switched off: that would stop the video that plays meanwhile.
-                    then(false, token)
-                    return
-                }
-                if ok {
-                    active = token
-                } else {
-                    if active == nil { try? session.setCategory(.soloAmbient) }
-                    // It never began, so the one before it is still the one to release.
-                    if newest == token { newest = token - 1 }
-                }
-                then(ok, token)
-            }
-        }
-    }
-
-    /// The answer takes too long: play like any app does, through whatever is connected.
-    static func abandon() {
-        abandoned.insert(newest)
-        if active == nil { try? AVAudioSession.sharedInstance().setCategory(.soloAmbient) }
-    }
-
-    private static var newest = 0
-    private static var active: Int?
-    private static var abandoned: Set<Int> = []
-
-    /// Only for the newest activation: an older one was already replaced.
-    static func deactivate(_ token: Int) {
-        guard token == newest else { return }
-        active = nil
-        let session = AVAudioSession.sharedInstance()
-        try? session.setActive(false, options: .notifyOthersOnDeactivation)
-        try? session.setCategory(.soloAmbient)
     }
 }

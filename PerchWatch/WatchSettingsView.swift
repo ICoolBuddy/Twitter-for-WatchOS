@@ -359,6 +359,8 @@ private struct DebugSettings: View {
             Section {
                 NavigationLink("Request log", value: Route.debugLog)
                     .buttonStyle(.swipeSafeRow)
+                NavigationLink("Playback log", value: Route.playbackLog)
+                    .buttonStyle(.swipeSafeRow)
             } footer: {
                 Text("You never need this page for normal use.")
             }

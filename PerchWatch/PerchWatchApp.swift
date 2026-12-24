@@ -843,6 +843,8 @@ struct RouteView: View {
             SettingsPageView(page: page)
         case .debugLog:
             DebugLogView().swipeBack()
+        case .playbackLog:
+            PlaybackLogView().swipeBack()
         }
     }
 }

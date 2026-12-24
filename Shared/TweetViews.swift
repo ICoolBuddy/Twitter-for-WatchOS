@@ -53,6 +53,7 @@ enum Route: Hashable {
     case settings
     case settingsPage(SettingsPage)
     case debugLog
+    case playbackLog
     case profileMe
 }
 

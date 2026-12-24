@@ -45,6 +45,8 @@ endpoints.json     query IDs, feature flags, signer indices; identical copy in X
   through `PostStateStore.notices`. First loads use `Shimmer` with bars in the shape of what comes; no `ProgressView`.
 - With the wrist down (`isLuminanceReduced`) rim, shimmer and arc stand still.
 - **Pull to refresh** is custom: watchOS accepts `.refreshable` but draws nothing. Finger and crown have separate thresholds, documented in `PullToRefresh.swift`.
+- `BackgroundAudio` owns the long-form session for all videos: ask at every video with sound and never look at the route first, because the Watch borrows headphones from the iPhone only when an app
+  activates. A late answer counts; the session is released 20 s after the last video. Settings → Playback log tells what happened.
 - `SwipeBack` goes back from anywhere on a pushed screen. Button and swipe both use `Navigator.back()`, which calls the page's own `dismiss`: `path.removeLast()` makes the page vanish at once, over black. `SwipeGuard` and `.swipeSafe` stop a tap that ends a swipe.
 - Buttons that Perch draws use `Glass`; titles use `ScreenTitle` (watchOS ignores tint on `navigationTitle`). Text follows `PerchSettings.textScale` and `boldText`.
 - Settings off means no work: with notifications off nothing may request them, with background refresh off Perch does not ask to be woken.
