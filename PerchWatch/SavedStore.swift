@@ -249,6 +249,9 @@ final class SavedStore: ObservableObject {
         saving.remove(id)
         for url in post.tweet.displayed.media.flatMap(\.mp4sToSave) { partial[url] = nil }
         for name in sounds.keys.filter({ $0.hasPrefix("video-" + id) }) { forgetSound(name) }
+        for name in fileNames(post) where name.hasPrefix("video-") {
+            try? FileManager.default.removeItem(at: partialVideo(name))
+        }
         for name in fileNames(post) {
             try? FileManager.default.removeItem(at: directory.appendingPathComponent(name))
         }
@@ -437,27 +440,132 @@ final class SavedStore: ObservableObject {
         throw last
     }
 
-    /// The highest-bitrate size with X's best sound; a lower size only when the highest will not fit.
+    /// The highest-bitrate size. The biggest MP4 already carries X's best sound (128 kbit/s
+    /// stereo, the streaming playlist's best too), so only a smaller fallback needs the
+    /// playlist's sound put in. Downloads go in 1 MB ranges into a file kept between tries:
+    /// a dropped link or a wrist-down resumes instead of pulling tens of megabytes again.
     private func fetchVideo(_ media: XMedia, as name: String) async throws -> String {
         if FileManager.default.fileExists(atPath: directory.appendingPathComponent(name).path) { return name }
         var urls = media.mp4sToSave
         if urls.isEmpty, let other = media.playbackURL(maxBitrate: 0) { urls = [other] }
         guard !urls.isEmpty else { throw SaveError.http(404) }
-        for url in urls {
+        let partial = partialVideo(name)
+        for (index, url) in urls.enumerated() {
             // Ask the size before pulling a 200 MB clip over a Bluetooth-relayed link.
-            if let length = await Self.length(of: url), length > Limit.videoBytes { continue }
-            // First, being the smaller part: when it breaks off, the video has not been loaded for nothing.
-            let sound = try await fetchSound(of: media, as: name)
-            let temporary = try await pull(url)
-            defer { try? FileManager.default.removeItem(at: temporary) }
-            if Self.size(of: temporary) > Limit.videoBytes { continue }
-            if let sound { try await Self.put(sound, into: temporary) }
+            let length = await Self.length(of: url)
+            if let length {
+                if length > Limit.videoBytes { continue }
+                let used = (await usage()).total
+                if used + length > Limit.totalBytes {
+                    note("video \(name): \(length) bytes, \(used) of \(Limit.totalBytes) used")
+                    throw SaveError.noRoom
+                }
+            }
+            var sound: URL? = nil
+            if index > 0 { sound = try? await fetchSound(of: media, as: name) }
+            let temporary: URL
+            do {
+                temporary = try await downloadVideo(url, total: length, to: partial)
+            } catch {
+                note("video \(name) failed: \(error.localizedDescription)")
+                throw error
+            }
+            if Self.size(of: temporary) > Limit.videoBytes {
+                try? FileManager.default.removeItem(at: temporary)
+                continue
+            }
+            if let sound {
+                do { try await Self.put(sound, into: temporary) }
+                catch {
+                    // The file may be half rewritten: start it again next time.
+                    try? FileManager.default.removeItem(at: temporary)
+                    throw error
+                }
+            }
+            let finalSize = Self.size(of: temporary)
             let kept = try await keep(temporary, as: name)
             forgetSound(name)
+            note("video saved: \(name) \(finalSize) bytes")
             return kept
         }
         forgetSound(name)
         throw SaveError.tooBig
+    }
+
+    private func partialVideo(_ name: String) -> URL {
+        FileManager.default.temporaryDirectory.appendingPathComponent("partial-\(name)")
+    }
+
+    nonisolated private static let videoChunk: Int64 = 1024 * 1024
+
+    /// X's CDN supports byte ranges. One request per MB, appended to a file that stays
+    /// between tries: a dropped link, app suspension or wrist-down continues from here.
+    private func downloadVideo(_ url: URL, total: Int64?, to partial: URL) async throws -> URL {
+        let fm = FileManager.default
+        guard let total, total > 0 else {
+            // No length from the server: one request, nothing to range over.
+            try? fm.removeItem(at: partial)
+            let (file, response) = try await URLSession.shared.download(from: url)
+            if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
+                try? fm.removeItem(at: file)
+                throw SaveError.http(http.statusCode)
+            }
+            try? fm.removeItem(at: partial)
+            try fm.moveItem(at: file, to: partial)
+            return partial
+        }
+        var done = Self.size(of: partial)
+        if done > total {
+            try? fm.removeItem(at: partial)
+            done = 0
+        }
+        if done == total { return partial }
+        if !fm.fileExists(atPath: partial.path), !fm.createFile(atPath: partial.path, contents: nil) {
+            throw URLError(.cannotCreateFile)
+        }
+        while done < total {
+            try Task.checkCancellation()
+            let end = min(total - 1, done + Self.videoChunk - 1)
+            var request = URLRequest(url: url)
+            request.cachePolicy = .reloadIgnoringLocalCacheData
+            request.setValue("bytes=\(done)-\(end)", forHTTPHeaderField: "Range")
+            let (file, response) = try await URLSession.shared.download(for: request)
+            defer { try? fm.removeItem(at: file) }
+            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+            if status == 206 {
+                let received = Self.size(of: file)
+                guard received > 0 else { throw URLError(.zeroByteResource) }
+                let out = try FileHandle(forWritingTo: partial)
+                defer { try? out.close() }
+                try out.seek(toOffset: UInt64(done))
+                let input = try FileHandle(forReadingFrom: file)
+                defer { try? input.close() }
+                while let chunk = try input.read(upToCount: 262_144), !chunk.isEmpty {
+                    try out.write(contentsOf: chunk)
+                }
+                done += received
+            } else if status == 200 {
+                // Range ignored: the server sent the whole file.
+                let received = Self.size(of: file)
+                guard received > 0 else { throw URLError(.zeroByteResource) }
+                try? fm.removeItem(at: partial)
+                try fm.moveItem(at: file, to: partial)
+                guard received == total else {
+                    try? fm.removeItem(at: partial)
+                    throw URLError(.cannotDecodeContentData)
+                }
+                done = received
+            } else if status == 416, done == total {
+                return partial
+            } else {
+                throw SaveError.http(status)
+            }
+        }
+        return partial
+    }
+
+    private func note(_ text: String) {
+        Task { await RequestLog.shared.record(method: "-", url: nil, status: nil, durationMs: 0, note: text) }
     }
 
     nonisolated private static func length(of url: URL) async -> Int64? {
