@@ -28,6 +28,7 @@ struct SwipeBack: ViewModifier {
 
     /// The settled offset (0 except for the frame that starts a settle animation).
     @State private var offsetX: CGFloat = 0
+    @State private var popping = false
     /// The live drag: a gesture state, so the frame-by-frame movement does not
     /// write `@State` (and re-lay out the screen through a transaction) each frame.
     @GestureState private var dragDX: CGFloat = 0
@@ -66,8 +67,14 @@ struct SwipeBack: ViewModifier {
                             // away from where the finger left it; snapping back to rest
                             // first read as a bounce.
                             offsetX = Self.shift(dx)
+                            popping = true
                             if let pop = popScreen {
-                                pop()
+                                switch Self.variant {
+                                case "still": offsetX = 0; pop()                       // no offset at all when it pops
+                                case "animated": withAnimation(.easeOut(duration: 0.3)) { pop() }
+                                case "nextturn": DispatchQueue.main.async { pop() }    // after the gesture has ended
+                                default: pop()
+                                }
                                 // If the pop did not go through, never leave the screen
                                 // shifted with black beside it.
                                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { settle() }
@@ -89,10 +96,11 @@ struct SwipeBack: ViewModifier {
                 guard !live else { return }
                 DispatchQueue.main.async {
                     SwipeGuard.end()
-                    settle()
+                    // DIAGNOSTIC: "current" pulls the page back while it pops.
+                    if Self.variant == "current" || !popping { settle() }
                 }
             }
-            .onAppear { offsetX = 0 }
+            .onAppear { offsetX = 0; popping = false }
             .onDisappear { offsetX = 0 }
     }
 
@@ -109,6 +117,7 @@ struct SwipeBack: ViewModifier {
     /// dead at 140 pt while a fast finger went on).
     private static func shift(_ dx: CGFloat) -> CGFloat { max(0, dx - recognised) }
     private static let recognised: CGFloat = 25
+    private static let variant = UserDefaults.standard.string(forKey: "PerchSwipe") ?? "current"
 
     private func settle() {
         guard offsetX != 0 else { return }

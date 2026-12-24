@@ -1195,22 +1195,26 @@ final class CrownRoutingTests: XCTestCase {
         shot("113-remove")
     }
 
-    /// SHOT12: the swipe back to the menu at three speeds, to look at frame by frame. Fails on
-    /// purpose: Xcode keeps the screen recording of failed tests only.
+    /// DIAGNOSTIC: five ways to go back, filmed.
     func test72_swipeBackSpeeds() {
         guard Self.selected("SHOT12") else { return }
-        launch()
-        for row in ["likes", "bookmarks", "notifications"] {
-            for speed in [900, 2500, 6000] {
-                if !onScreen("menu") { _ = tap("chrome.menuToggle"); settle() }
-                guard slowScrollTap("menu." + row, label: Self.menuLabels["menu." + row]),
-                      probe(row).waitForExistence(timeout: 10) else { XCTFail("SHOT12: no \(row)"); continue }
-                Thread.sleep(forTimeInterval: 1.5)
+        for variant in ["chevron", "current", "nosettle", "still", "animated", "nextturn"] {
+            app.terminate()
+            launch(extra: ["-PerchSwipe", variant])
+            _ = tap("chrome.menuToggle"); settle()
+            for round in 0..<2 {
+                guard slowScrollTap("menu.bookmarks", label: "Bookmarks", fromTop: false),
+                      probe("bookmarks").waitForExistence(timeout: 10) else { XCTFail("SHOT12: no Bookmarks"); continue }
+                Thread.sleep(forTimeInterval: 1.2)
                 let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.55))
                 let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.55))
-                print("SHOT12 \(row) \(speed) \(Date())")
-                start.press(forDuration: 0.02, thenDragTo: end, withVelocity: XCUIGestureVelocity(CGFloat(speed)),
-                            thenHoldForDuration: 0)
+                print("SHOT12 \(variant) \(round) from \(Date().timeIntervalSince1970)")
+                if variant == "chevron" {
+                    app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: 34, dy: 38)).tap()
+                } else {
+                    start.press(forDuration: 0.02, thenDragTo: end, withVelocity: XCUIGestureVelocity(2500), thenHoldForDuration: 0)
+                }
+                print("SHOT12 \(variant) \(round) to \(Date().timeIntervalSince1970)")
                 Thread.sleep(forTimeInterval: 1.2)
             }
         }
