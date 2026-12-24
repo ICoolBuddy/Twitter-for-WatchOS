@@ -1384,15 +1384,15 @@ final class CrownRoutingTests: XCTestCase {
     /// there and Play goes on with the video it was closed in; Start over begins with the first.
     func test74_playlist() {
         guard Self.selected("SHOT14"), openPlaylists() else { return }
-        fill("B", [])
-        fill("A", [])
+        fill("2", [])
+        fill("1", [])
         shot("140-nothing-picked")
-        fill("A", [3, 1, 2])
-        showList("B")
+        fill("1", [3, 1, 2])
+        showList("2")
         for n in 1...3 { XCTAssertFalse(clipRow(n).isSelected, "clip \(n) is in B too") }
         tapClip(2)
         shot("142-list-b")
-        showList("A")
+        showList("1")
         for n in 1...3 { XCTAssertTrue(clipRow(n).isSelected, "B changed A (clip \(n))") }
         shot("142-picked-top")
         guard startPlaylist() else { return }
@@ -1407,9 +1407,9 @@ final class CrownRoutingTests: XCTestCase {
         for n in 1...3 { XCTAssertTrue(clipRow(n).isSelected, "clip \(n) was forgotten") }
         XCTAssertTrue(element("playlist.startOver").exists, "the place was forgotten")
         shot("145-after-relaunch")
-        showList("B")
+        showList("2")
         XCTAssertEqual((1...3).filter { clipRow($0).isSelected }, [2], "B was not kept")
-        showList("A")
+        showList("1")
         guard startPlaylist() else { return }
         film("146-resumed", 3)
         _ = closeViewer()
@@ -1423,13 +1423,13 @@ final class CrownRoutingTests: XCTestCase {
     /// double-tap, which must hold the picture for longer than a clip lasts and not close it.
     func test75_playlistControls() {
         guard Self.selected("SHOT15"), openPlaylists(["-PerchPlaylistStep", "YES"]) else { return }
-        fill("C", [3, 1, 2])
+        fill("3", [3, 1, 2])
         guard startPlaylist() else { return }
         film("150-step", 7)
         _ = closeViewer()
         app.terminate()
         guard openPlaylists() else { return }
-        fill("C", [3, 1, 2])
+        fill("3", [3, 1, 2])
         guard startPlaylist(element("playlist.startOver").exists ? "playlist.startOver" : "playlist.play") else { return }
         XCUIDevice.shared.perform(handGesture: .doubleTap)
         Thread.sleep(forTimeInterval: 1)
@@ -1444,7 +1444,7 @@ final class CrownRoutingTests: XCTestCase {
     /// SHOT16: a file that is no video: alone it says so, among others it is passed over.
     func test76_playlistBroken() {
         guard Self.selected("SHOT16"), openPlaylists(["-PerchFixtureBroken", "YES"]) else { return }
-        fill("C", [2])
+        fill("3", [2])
         element("playlist.play").tap()
         let message = app.descendants(matching: .any)
             .matching(NSPredicate(format: "label BEGINSWITH %@", "Videos unavailable")).firstMatch
@@ -1452,7 +1452,7 @@ final class CrownRoutingTests: XCTestCase {
         shot("160-broken-alone")
         _ = closeViewer()
         settle()
-        fill("C", [3, 2, 1])
+        fill("3", [3, 2, 1])
         guard startPlaylist() else { return }
         film("161-broken-in-the-middle", 14)
         _ = closeViewer()

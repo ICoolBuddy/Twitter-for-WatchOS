@@ -16,8 +16,8 @@ struct PlaylistClip: Identifiable, Hashable, Sendable {
 @MainActor
 final class PlaylistStore: ObservableObject {
     static let shared = PlaylistStore()
-    /// Three at most (owner, 2026-12-24). Letters: the numbers in the list are the order.
-    static let names = ["A", "B", "C"]
+    /// Three at most (owner, 2026-12-24). Numbers: the numbers in the list are the order.
+    static let names = ["1", "2", "3"]
     private static let listsKey = "perch.playlists"
     private static let currentKey = "perch.playlists.current"
 
