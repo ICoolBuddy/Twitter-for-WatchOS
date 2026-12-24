@@ -1243,7 +1243,7 @@ final class CrownRoutingTests: XCTestCase {
         XCTAssertEqual(sources.dropFirst().filter { $0 == "stored" }.count, 2, "played from: \(sources)")
     }
 
-    /// SHOT14: the playlist. Picks square, wide, tall; plays them as one for longer than they
+    /// SHOT14: the playlists. In A it picks square, wide, tall, in B only tall; plays them as one for longer than they
     /// last (12 s), so the pictures show every shape and the start over; closes; the choice is
     /// still there after a relaunch.
     func test74_playlist() {
@@ -1253,17 +1253,36 @@ final class CrownRoutingTests: XCTestCase {
         guard pushFromMenu("menu.playlist", probe: "playlist"), row(1).waitForExistence(timeout: 10) else {
             XCTFail("SHOT14: the playlist did not open"); return
         }
-        // Left over from an earlier run on the same simulator.
-        for n in 1...3 where row(n).isSelected { row(n).tap(); settle() }
-        shot("140-nothing-picked")
-        for n in [3, 1, 2] {
+        func showList(_ list: String) {
+            let button = element("playlist.list." + list)
+            for _ in 0..<4 where !button.isHittable { app.swipeDown(); settle() }
+            button.tap()
+            settle()
+            XCTAssertTrue(button.isSelected, "SHOT14: playlist \(list) did not open")
+        }
+        func pick(_ n: Int) {
             for _ in 0..<4 where !row(n).isHittable { nudge() }
             row(n).tap()
             settle()
+        }
+        // Left over from an earlier run on the same simulator.
+        for list in ["B", "A"] {
+            showList(list)
+            for n in 1...3 where row(n).isSelected { pick(n) }
+        }
+        showList("A")
+        shot("140-nothing-picked")
+        for n in [3, 1, 2] {
+            pick(n)
             XCTAssertTrue(row(n).isSelected, "SHOT14: clip \(n) was not picked")
         }
         shot("141-picked-bottom")
-        app.swipeDown(); settle()
+        showList("B")
+        for n in 1...3 { XCTAssertFalse(row(n).isSelected, "SHOT14: clip \(n) is in B too") }
+        pick(2)
+        shot("142-list-b")
+        showList("A")
+        for n in 1...3 { XCTAssertTrue(row(n).isSelected, "SHOT14: B changed A (clip \(n))") }
         shot("142-picked-top")
         let play = element("playlist.play")
         guard play.waitForExistence(timeout: 5) else { XCTFail("SHOT14: no Play button"); return }
@@ -1286,6 +1305,8 @@ final class CrownRoutingTests: XCTestCase {
         }
         for n in 1...3 { XCTAssertTrue(row(n).isSelected, "SHOT14: clip \(n) was forgotten") }
         shot("144-after-relaunch")
+        showList("B")
+        XCTAssertEqual((1...3).filter { row($0).isSelected }, [2], "SHOT14: B was not kept")
     }
 
     /// SHOT8: the loading light, on Notifications (its title is the widest). The last line

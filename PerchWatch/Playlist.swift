@@ -12,22 +12,35 @@ struct PlaylistClip: Identifiable, Hashable, Sendable {
     let media: XMedia
 }
 
-/// Which saved videos are in the playlist, in the order they were tapped.
+/// The three playlists: which saved videos each has, in the order they were tapped.
 @MainActor
 final class PlaylistStore: ObservableObject {
     static let shared = PlaylistStore()
-    private static let key = "perch.playlist"
+    /// Three at most (owner, 2026-12-24). Letters: the numbers in the list are the order.
+    static let names = ["A", "B", "C"]
+    private static let listsKey = "perch.playlists"
+    private static let currentKey = "perch.playlists.current"
 
-    /// Ids of `PlaylistClip`. A post that was removed from Saved stays in here and is passed
-    /// over: a Saved list that could not be read yet must not empty the playlist.
-    @Published private(set) var chosen: [String] {
-        didSet { UserDefaults.standard.set(chosen, forKey: Self.key) }
+    /// Ids of `PlaylistClip`, one array per name. A post that was removed from Saved stays in
+    /// here and is passed over: a Saved list that could not be read yet must not empty them.
+    @Published private(set) var lists: [[String]] {
+        didSet { UserDefaults.standard.set(lists, forKey: Self.listsKey) }
+    }
+    /// The one on screen, also the next time.
+    @Published var current: Int {
+        didSet { UserDefaults.standard.set(current, forKey: Self.currentKey) }
+    }
+    var chosen: [String] { lists[current] }
+
+    private init() {
+        let stored = UserDefaults.standard.array(forKey: Self.listsKey) as? [[String]] ?? []
+        lists = Self.names.indices.map { stored.indices.contains($0) ? stored[$0] : [] }
+        let last = UserDefaults.standard.integer(forKey: Self.currentKey)
+        current = Self.names.indices.contains(last) ? last : 0
     }
 
-    private init() { chosen = UserDefaults.standard.stringArray(forKey: Self.key) ?? [] }
-
     func toggle(_ id: String) {
-        if let place = chosen.firstIndex(of: id) { chosen.remove(at: place) } else { chosen.append(id) }
+        if let place = lists[current].firstIndex(of: id) { lists[current].remove(at: place) } else { lists[current].append(id) }
     }
 
     /// Every saved video whose file is here. GIFs are silent and stay out.
@@ -68,6 +81,7 @@ struct PlaylistView: View {
                     if clips.isEmpty {
                         empty
                     } else {
+                        chooser
                         playButton(picked)
                         ForEach(clips) { clip in
                             row(clip, place: picked.firstIndex(of: clip))
@@ -107,10 +121,27 @@ struct PlaylistView: View {
         .padding(.vertical, 30)
     }
 
+    private var chooser: some View {
+        HStack(spacing: 6) {
+            ForEach(PlaylistStore.names.indices, id: \.self) { index in
+                Button { playlist.current = index } label: {
+                    Text(PlaylistStore.names[index])
+                        .frame(maxWidth: .infinity)
+                        .glassChip(selected: playlist.current == index)
+                }
+                .buttonStyle(.swipeSafe)
+                .accessibilityIdentifier("playlist.list.\(PlaylistStore.names[index])")
+                .accessibilityLabel("Playlist \(PlaylistStore.names[index])")
+                .accessibilityAddTraits(playlist.current == index ? .isSelected : [])
+            }
+        }
+        .padding(.bottom, 4)
+    }
+
     @ViewBuilder
     private func playButton(_ picked: [PlaylistClip]) -> some View {
         if picked.isEmpty {
-            Text("Tap the videos to play. They play in that order, as one, and start over.")
+            Text("Playlist \(PlaylistStore.names[playlist.current]) is empty. Tap videos in the order they should play.")
                 .font(.caption2)
                 .foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity, minHeight: 40, alignment: .leading)
@@ -176,7 +207,7 @@ struct PlaylistView: View {
         .accessibilityElement(children: .ignore)
         .accessibilityIdentifier("playlist.clip.\(clip.id)")
         .accessibilityLabel("\(clip.author). \(clip.text)")
-        .accessibilityValue(place.map { "Number \($0 + 1) in the playlist" } ?? "Not in the playlist")
+        .accessibilityValue(place.map { "Number \($0 + 1) in playlist \(PlaylistStore.names[playlist.current])" } ?? "Not in playlist \(PlaylistStore.names[playlist.current])")
         .accessibilityAddTraits(place == nil ? .isButton : [.isButton, .isSelected])
     }
 
