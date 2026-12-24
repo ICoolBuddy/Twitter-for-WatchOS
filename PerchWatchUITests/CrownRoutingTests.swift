@@ -1081,6 +1081,81 @@ final class CrownRoutingTests: XCTestCase {
         }
     }
 
+    /// S39: left and entered with a photo open; it is closed, the reader scrolls down. The next
+    /// time the feed is in front (here: back from Notifications) their place must still be there.
+    func test77_S39_placeAfterMediaOnEntering() {
+        guard Self.selected("S39") else { return }
+        launch(extra: ["-PerchStaleAfter", "1"])
+        guard openViewer(tile: "media.tile." + FixtureID.photoPost + ".0") else { XCTFail("no photo"); return }
+        leaveAndReturn()
+        _ = closeViewer()
+        Thread.sleep(forTimeInterval: 2)
+        for _ in 0..<4 { nudge() }
+        settle()
+        let before = read("feed.forYou")?.y ?? -999
+        guard before > 100 else { report("S39", 1, "BLOCKED", note: "could not scroll down: \(before)"); XCTFail("S39"); return }
+        guard pushFromMenu("menu.notifications", probe: "notifications") else { XCTFail("no notifications"); return }
+        _ = swipe(to: "menu", right: true)
+        _ = swipe(to: "feed.forYou", right: false)
+        let after = read("feed.forYou")?.y ?? -999
+        let ok = abs(after - before) <= 5
+        report("S39", 1, ok ? "MOVED" : "BLOCKED", note: "\(ok ? "" : "BUG ")from \(Int(before)) to \(Int(after))")
+        XCTAssertTrue(ok)
+    }
+
+    /// SHOT17: a reply opens at itself, not at the post it answers; an own post has Share and
+    /// Delete, asks first, and is gone from the feed.
+    func test78_postPageShots() {
+        guard Self.selected("SHOT17") else { return }
+        launch(extra: ["-PerchScreen", "post"])
+        Thread.sleep(forTimeInterval: 3)
+        shot("170-reply-opened")
+        app.swipeDown(); settle()
+        shot("171-its-parent-above")
+        app.terminate()
+        launch()
+        guard tap("post.open." + FixtureID.photoPost), probe("post").waitForExistence(timeout: 10) else { XCTFail("no post"); return }
+        settle()
+        let save = app.buttons["Save for offline"].firstMatch
+        if save.exists { save.tap() }
+        Thread.sleep(forTimeInterval: 4)
+        let delete = element("post.delete")
+        for _ in 0..<8 where !(delete.exists && delete.frame.midY < 190) { nudge() }
+        shot("172-own-post")
+        XCTAssertTrue(element("post.share").exists, "no Share")
+        delete.tap(); settle()
+        shot("173-asks")
+        let sure = app.buttons.matching(NSPredicate(format: "label == 'Delete' AND identifier != 'post.delete'")).firstMatch
+        guard sure.waitForExistence(timeout: 5) else { XCTFail("it did not ask"); return }
+        sure.tap()
+        Thread.sleep(forTimeInterval: 3)
+        shot("174-back-in-the-feed")
+        XCTAssertTrue(onScreen("feed.forYou"), "it did not go back")
+        XCTAssertFalse(element("post.open." + FixtureID.photoPost).exists, "the post is still in the feed")
+    }
+
+    /// SHOT18: the last searches, one of them run again, cleared; a profile's pinned post.
+    func test79_searchAndPinnedShots() {
+        guard Self.selected("SHOT18") else { return }
+        launch(extra: ["-PerchFixtureSearches", "YES"])
+        guard pushFromMenu("menu.search", probe: "search") else { XCTFail("no search"); return }
+        settle()
+        shot("180-recent")
+        app.buttons.matching(NSPredicate(format: "label CONTAINS 'apple watch'")).firstMatch.tap()
+        settle(); settle()
+        shot("181-results")
+        XCTAssertTrue(element("search.clear").exists, "no way back to the searches")
+        element("search.clear").tap(); settle()
+        shot("182-first-now")
+        for _ in 0..<4 where !element("search.clearRecent").isHittable { nudge() }
+        element("search.clearRecent").tap(); settle()
+        shot("183-cleared")
+        app.terminate()
+        launch()
+        guard tap("avatar." + FixtureID.photoPost, attempts: 1), probe("profile").waitForExistence(timeout: 10) else { XCTFail("no profile"); return }
+        for i in 0..<3 { settle(); shot("184-profile-\(i)"); nudge() }
+    }
+
     /// S38: a finger, then the crown, that goes up and down: ended before the rim is closed
     /// -> nothing, with it closed -> one refresh.
     func test68_S38_fingerUpAndDown() {
@@ -1842,6 +1917,7 @@ final class CrownRoutingTests: XCTestCase {
         "menu.bookmarks": "Bookmarks",
         "menu.saved": "Saved",
         "menu.playlist": "Playlist",
+        "menu.search": "Search",
     ]
 
     /// Finds a row by slow half-screen drags from the top: a flick skips rows, and a

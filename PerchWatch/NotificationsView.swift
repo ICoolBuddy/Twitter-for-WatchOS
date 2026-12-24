@@ -165,7 +165,7 @@ struct NotificationRow: View {
                     .frame(width: 20)
                     .accessibilityHidden(true)
                 ForEach(Array(notification.users.prefix(3))) { u in
-                    Button { onOpenProfile?(u) } label: { Avatar(user: u, size: 24) }
+                    Button { onOpenProfile?(u) } label: { Avatar(user: u, size: 24).tallTarget(10) }
                         .buttonStyle(.swipeSafe)
                         .accessibilityLabel("Open @\(u.screenName) profile")
                 }
@@ -213,7 +213,7 @@ struct NotificationRow: View {
                     }
                     .buttonStyle(.swipeSafe)
                     .frame(maxWidth: .infinity)
-                    .accessibilityLabel("Open media")
+                    .accessibilityLabel(t.media[0].altText ?? (t.media[0].type == .photo ? "Open photo" : "Open video"))
                 }
             } else {
                 // Digest notifications ("new post notifications from @user") have

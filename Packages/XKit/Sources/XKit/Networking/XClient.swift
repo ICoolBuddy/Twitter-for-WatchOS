@@ -225,12 +225,18 @@ public actor LiveXClient: XClient {
         let json = try await graphQL(.userByScreenName, variables: [
             "screen_name": .string(screenName), "withGrokTranslatedBio": false,
         ])
+        if json["data"]["user"]["result"]["__typename"].string == "UserUnavailable" {
+            throw XError.graphQL(["This account is suspended or unavailable."])
+        }
         guard let u = XParser.userResult(json) else { throw XError.decoding("user") }
         return u
     }
 
     public func user(id: String) async throws -> XUser {
         let json = try await graphQL(.userByRestId, variables: ["userId": .string(id), "withSafetyModeUserFields": true])
+        if json["data"]["user"]["result"]["__typename"].string == "UserUnavailable" {
+            throw XError.graphQL(["This account is suspended or unavailable."])
+        }
         guard let u = XParser.userResult(json) else { throw XError.decoding("user") }
         return u
     }

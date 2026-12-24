@@ -376,7 +376,7 @@ extension AppModel.LoginOutcome {
         case .verified: return nil
         case .rejected: return "X didn't accept that login. Please try again."
         case .unverified(.network):
-            return "Your account is saved, but X couldn't be reached to check it. Check your connection, then try again."
+            return "Your account is saved, but X couldn't be reached to check it. You can close this page: Perch checks again by itself."
         case .unverified(let error):
             return "Your account is saved, but not checked yet. " + FriendlyError(error).message
         }

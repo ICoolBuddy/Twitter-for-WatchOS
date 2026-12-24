@@ -152,4 +152,73 @@ final class ReviewFixTests: XCTestCase {
         XCTAssertFalse(RelativeTime.short(old, now: now).isEmpty)
         XCTAssertEqual(RelativeTime.short(now.addingTimeInterval(-90), now: now), "1m")
     }
+
+    /// Links read as on X, and a quoted post's own link still goes.
+    func testLinksAreShownShort() throws {
+        let t = try tweet(#"""
+        "full_text":"Read https://t.co/L",
+        "entities":{"urls":[{"url":"https://t.co/L","expanded_url":"https://example.com/a/very/long?utm_source=x",
+          "display_url":"example.com/a/very/lon…"}]}
+        """#)
+        XCTAssertEqual(t.text, "Read example.com/a/very/lon…")
+        let q = try tweet(#"""
+        "full_text":"So true https://t.co/QUOTE",
+        "entities":{"urls":[{"url":"https://t.co/QUOTE","expanded_url":"https://x.com/b/status/200",
+          "display_url":"x.com/b/status/200"}]},
+        "quoted_status_result":{"result":{"__typename":"Tweet","rest_id":"200",
+          "core":{"user_results":{"result":{"__typename":"User","rest_id":"2",
+            "core":{"screen_name":"b","name":"B"}}}},
+          "full_text":"Original"}}
+        """#)
+        XCTAssertEqual(q.text, "So true")
+    }
+
+    func testOnlyThePinnedPostIsMarked() throws {
+        let tweets = XParser.timeline(MockData.json("user_tweets")).tweets
+        XCTAssertEqual(tweets.map { $0.isPinned == true }.filter { $0 }.count, 1)
+        XCTAssertEqual(tweets.first { $0.isPinned == true }?.text, "Pinned post")
+        let stored = try JSONDecoder().decode(XTweet.self, from: try JSONEncoder().encode(try XCTUnwrap(tweets.first)))
+        XCTAssertEqual(stored.isPinned, tweets.first?.isPinned)
+    }
+
+    func testDatesOfAnotherYearSaySo() {
+        var c = DateComponents(); c.year = 2026; c.month = 12; c.day = 24; c.hour = 12
+        let now = Calendar.current.date(from: c)!
+        func at(_ y: Int, _ m: Int, _ d: Int) -> Date {
+            Calendar.current.date(from: DateComponents(year: y, month: m, day: d, hour: 12))!
+        }
+        XCTAssertTrue(RelativeTime.short(at(2023, 11, 16), now: now).hasSuffix("2023"))
+        XCTAssertFalse(RelativeTime.short(at(2026, 1, 5), now: now).contains("2026"))
+        XCTAssertFalse(RelativeTime.short(at(2026, 12, 24), now: at(2027, 1, 10)).contains("2026"))
+        XCTAssertTrue(RelativeTime.ago(at(2023, 11, 16), now: now).hasPrefix("in "))
+    }
+
+    func testAFailedSendSaysWhatIsKnown() {
+        XCTAssertEqual(XError.network("timed out").sendFailureText, XError.sendUnknownText)
+        for e in [XError.notFound, .schemaChanged(""), .transactionRejected(""), .unauthorized] {
+            XCTAssertTrue(e.sendFailureText.hasPrefix("Not sent."), "\(e)")
+            XCTAssertFalse(e.localizedDescription.contains("below"))
+        }
+    }
+
+    /// The Watch read X's newer endpoint list itself; the iPhone still has the old one.
+    func testAnOlderEndpointListDoesNotUndoANewerOne() async throws {
+        let store = XSessionStore(keychain: KeychainStore(service: "t-\(UUID().uuidString)"), directory: nil)
+        var old = await store.config
+        old.updatedAt = "2026-12-01T00:00:00Z"
+        var mine = old
+        mine.updatedAt = "2026-12-20T00:00:00Z"
+        mine.operations["DeleteTweet"]?.queryId = "new-id"
+        await store.setConfig(mine)
+        await SyncPayload(command: .update, config: old).apply(to: store)
+        var now = await store.config
+        XCTAssertEqual(now.operations["DeleteTweet"]?.queryId, "new-id")
+        XCTAssertEqual(now.updatedAt, mine.updatedAt)
+        var newer = old
+        newer.updatedAt = "2026-12-22T00:00:00Z"
+        newer.operations["DeleteTweet"]?.queryId = "newer-id"
+        await SyncPayload(command: .update, config: newer).apply(to: store)
+        now = await store.config
+        XCTAssertEqual(now.operations["DeleteTweet"]?.queryId, "newer-id")
+    }
 }

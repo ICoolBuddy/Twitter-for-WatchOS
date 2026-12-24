@@ -130,6 +130,8 @@ final class AppModel: ObservableObject {
         if hasDebugSession { return }
         #endif
         await store.readAgainIfLocked()
+        // Started before the first unlock: taken for a logout, the waiting taps were deleted.
+        if await store.isUnread { return }
         let newAccounts = await store.accounts
         // Removed here or on the iPhone: nothing it cached may be read again.
         for gone in Set(accounts.map(\.id)).subtracting(newAccounts.map(\.id)) {
@@ -172,7 +174,7 @@ final class AppModel: ObservableObject {
     }
 
     private func reloadMaterialSummary() async {
-        let summary = await store.material.map { "\($0.source), \(RelativeTime.short($0.fetchedAt)) ago" } ?? "none"
+        let summary = await store.material.map { "\($0.source), \(RelativeTime.ago($0.fetchedAt))" } ?? "none"
         if materialSummary != summary { materialSummary = summary }
     }
 
@@ -206,11 +208,17 @@ final class AppModel: ObservableObject {
         case rejected
     }
 
+    /// Nothing goes to the Watch meanwhile: a first login that X then refused had already
+    /// replaced the Watch's working one.
+    private(set) var isVerifyingLogin = false
+
     /// Stores the account and verifies it with one authenticated request (the profile,
     /// which the account pickers need anyway). Only a definitive auth rejection removes
     /// it again; a 403 here usually means stale signing material, not a bad session.
     @discardableResult
     func login(_ creds: XCredentials) async -> LoginOutcome {
+        isVerifyingLogin = true
+        defer { isVerifyingLogin = false; sync?.syncNow() }
         // Re-entering an account that is already stored must not delete the working
         // one when the new cookies are rejected (the old ones are restored).
         let previous = await store.accounts.first { $0.id == XAccount.id(for: creds) }
@@ -245,6 +253,13 @@ final class AppModel: ObservableObject {
             rebuildClient()
             await reloadState()
             return .rejected
+        }
+        // The same person under another id (cookies pasted without the user id): the Watch
+        // would stay on the old login, which X has ended.
+        if confirmed, activeAccountId == id, let uid = viewer?.id {
+            for old in accounts where old.id != id && (old.id == uid || old.user?.id == uid) {
+                await removeAccount(old.id)
+            }
         }
         if confirmed, viewer != nil, activeAccountId == id { return .verified }
         return .unverified(probe ?? viewerError ?? .refused)
@@ -287,6 +302,9 @@ final class AppModel: ObservableObject {
             probing = false
         }
     }
+    /// Ends when a profile that is being loaded is there, or has failed.
+    func waitForViewer() async { await viewerTask?.value }
+
     private var probing = false
     private var lastProbe = Date.distantPast
 

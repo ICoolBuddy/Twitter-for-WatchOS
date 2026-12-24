@@ -109,6 +109,8 @@ struct AccountsScreen: View {
         }
     }
 
+    @EnvironmentObject private var toasts: ToastCenter
+
     // MARK: The sentence at the top
 
     private var header: some View {
@@ -176,7 +178,9 @@ struct AccountsScreen: View {
     private func run(_ kind: Status.Kind) {
         switch kind {
         case .relogin: sheet = .login
-        case .resend: sync.syncNow()
+        case .resend:
+            sync.syncNow()
+            toasts.show("Sending again")
         case .none: break
         case .problem(let error):
             if case .relogin = error.recovery { sheet = .login; return }
@@ -189,6 +193,7 @@ struct AccountsScreen: View {
                 default: break
                 }
                 await app.reloadState()
+                await app.waitForViewer()
             }
         }
     }
@@ -265,7 +270,10 @@ private struct HelpPage: View {
                     .confirmationDialog("Send everything again?", isPresented: $confirmReset, titleVisibility: .visible) {
                         Button("Send again") {
                             sync.resetSync()
-                            toasts.show("Sent. Open Perch on your Watch")
+                            switch sync.linkState {
+                            case .noWatch, .appNotInstalled, .unsupported: toasts.show("Perch isn't on a Watch yet")
+                            default: toasts.show("Sending. Open Perch on your Watch")
+                            }
                         }
                     } message: {
                         Text("Your Watch replaces its accounts with the ones on this iPhone.")

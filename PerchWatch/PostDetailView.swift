@@ -20,9 +20,31 @@ struct PostDetailView: View {
     @State private var mediaTarget: MediaTarget?
 
     private var focal: XTweet { head.thread?.focal ?? tweet.displayed }
-    private var ancestors: [XTweet] { head.thread?.ancestors ?? [] }
+    private var ancestors: [XTweet] {
+        (head.thread?.ancestors ?? []).filter { !DeletedPosts.contains($0.id) }
+    }
+    @Environment(\.dismiss) private var dismiss
+    @State private var atTop = true
+    private var isOwn: Bool {
+        let author = focal.author.id
+        return !author.isEmpty && (author == app.viewer?.id || author == app.activeAccount?.user?.id)
+    }
 
     var body: some View {
+        ScrollViewReader { proxy in
+            page
+                .onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y + $0.contentInsets.top < 30 }
+                    action: { _, top in atTop = top }
+                // The posts it answers arrive later and go in above: the tapped post was
+                // pushed off the screen. They are one turn of the crown up, as on X.
+                .onChange(of: ancestors.isEmpty) { _, none in
+                    guard !none, atTop else { return }
+                    Task { @MainActor in proxy.scrollTo("focal", anchor: .top) }
+                }
+        }
+    }
+
+    private var page: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
                 ForEach(ancestors) { a in
@@ -40,6 +62,11 @@ struct PostDetailView: View {
                              onReplySent: {
                                  Task { await list.refresh(merge: true) }
                              })
+                    .id("focal")
+                SaveStatus(id: focal.id)
+                if !focal.isTombstone {
+                    PostExtras(tweet: focal, isOwn: isOwn) { dismiss() }
+                }
 
                 // With cached replies a failure is the footer's "message + Retry"; with
                 // none (`.failed` = the list is empty) there is no footer to say it.
@@ -132,6 +159,7 @@ struct PostDetailView: View {
         let fallbackFocal = tweet.displayed
         // `weak`: the list keeps these closures, so a strong capture would leak it.
         list.keepPicturesReady()
+        list.skip = { $0.withoutDeleted == nil }
         list.onPage = { [weak list = self.list] _ in
             // Keep the offline copy current with every page (encoded off the main thread).
             guard let list, head.thread != nil else { return }
@@ -212,13 +240,115 @@ private struct SaveButton: View {
     var body: some View {
         Button(action: SwipeGuard.run {
             // X may not have the post any more: its only copy is not one tap from gone.
-            if saved.isSaved(tweet.id) { asksToRemove = true } else { saved.toggle(tweet) }
+            if saved.isSaved(tweet.id) {
+                asksToRemove = true
+            } else {
+                Haptics.click()
+                saved.toggle(tweet)
+            }
         }) {
             Image(systemName: saved.isSaved(tweet.id) ? "arrow.down.circle.fill" : "arrow.down.circle")
         }
         .accessibilityLabel(saved.isSaved(tweet.id) ? "Remove from saved" : "Save for offline")
         .confirmationDialog("Remove the offline copy?", isPresented: $asksToRemove, titleVisibility: .visible) {
             Button("Remove", role: .destructive) { saved.remove(tweet.id) }
+        }
+    }
+}
+
+/// How the download goes, or why it failed: that was only told in the Saved list, and the
+/// button looked as if all was well.
+private struct SaveStatus: View {
+    let id: String
+    @ObservedObject private var saved = SavedStore.shared
+
+    var body: some View {
+        Group {
+            if saved.saving.contains(id) {
+                Text("Downloading…").foregroundStyle(.secondary)
+            } else if let post = saved.post(id), let why = saved.problemText(post) {
+                Text(why).foregroundStyle(.orange)
+            }
+        }
+        .font(.caption2)
+        .multilineTextAlignment(.center)
+        .frame(maxWidth: .infinity)
+    }
+}
+
+/// Under the opened post: send it to someone and, when it is one's own, take it down.
+private struct PostExtras: View {
+    let tweet: XTweet
+    let isOwn: Bool
+    let onDeleted: () -> Void
+    @EnvironmentObject private var app: AppModel
+    @State private var asks = false
+    @State private var deleting = false
+    @State private var problem: String?
+
+    var body: some View {
+        VStack(spacing: 2) {
+            HStack(spacing: 8) {
+                if let link = URL(string: "https://x.com/\(tweet.author.screenName)/status/\(tweet.id)") {
+                    ShareLink(item: link) {
+                        Label("Share", systemImage: "square.and.arrow.up").glassChip(selected: false)
+                    }
+                    .buttonStyle(.swipeSafe)
+                    .accessibilityIdentifier("post.share")
+                }
+                if isOwn {
+                    Button { asks = true } label: {
+                        Label(deleting ? "Deleting…" : "Delete", systemImage: "trash").glassChip(selected: false)
+                    }
+                    .buttonStyle(.swipeSafe)
+                    .disabled(deleting)
+                    .accessibilityIdentifier("post.delete")
+                }
+            }
+            if let problem {
+                Text(problem)
+                    .font(.caption2)
+                    .foregroundStyle(.orange)
+                    .multilineTextAlignment(.center)
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.bottom, 6)
+        .confirmationDialog("Delete this post from X?", isPresented: $asks, titleVisibility: .visible) {
+            Button("Delete", role: .destructive) { delete() }
+        } message: {
+            Text("This can't be undone.")
+        }
+    }
+
+    private func delete() {
+        guard !deleting else { return }
+        deleting = true
+        problem = nil
+        let client = app.client
+        let id = tweet.id
+        Task {
+            defer { deleting = false }
+            do {
+                try await client.deleteTweet(id: id)
+            } catch {
+                let e = XError.from(error)
+                // Gone already, for example deleted on the iPhone.
+                var isGone = false
+                if case .graphQL(let m) = e { isGone = m.contains { $0.contains("No status found") } }
+                guard isGone else {
+                    Haptics.failure()
+                    if case .network = e {
+                        problem = "Not sure it was deleted. Try again."
+                    } else {
+                        problem = "Not deleted. " + e.localizedDescription
+                    }
+                    return
+                }
+            }
+            Haptics.success()
+            DeletedPosts.add(id)
+            onDeleted()
         }
     }
 }

@@ -202,6 +202,8 @@ public struct XTweet: Codable, Hashable, Sendable, Identifiable {
     /// e.g. "This Post is unavailable." for tombstones.
     public var tombstoneText: String?
     public var lang: String?
+    /// First on a profile because its author pinned it, not because it is new.
+    public var isPinned: Bool?
 
     public init(
         id: String, text: String, author: XUser, createdAt: Date? = nil, replyCount: Int = 0,
@@ -226,7 +228,7 @@ public struct XTweet: Codable, Hashable, Sendable, Identifiable {
         case id, text, author, createdAt, replyCount, retweetCount, likeCount, quoteCount
         case bookmarkCount, viewCount, liked, retweeted, bookmarked, media
         case inReplyToScreenName, inReplyToStatusId, conversationId
-        case retweetedTweet, quotedTweet, tombstoneText, lang
+        case retweetedTweet, quotedTweet, tombstoneText, lang, isPinned
     }
 
     /// Tolerant decode, for **our own persisted JSON** (offline feed/thread caches and
@@ -242,6 +244,7 @@ public struct XTweet: Codable, Hashable, Sendable, Identifiable {
                 codingPath: decoder.codingPath, debugDescription: "post without an id"))
         }
         self.id = id
+        isPinned = try? c.decodeIfPresent(Bool.self, forKey: .isPinned)
         text = (try? c.decode(String.self, forKey: .text)) ?? ""
         author = (try? c.decode(XUser.self, forKey: .author))
             ?? XUser(id: "", name: "", screenName: "")

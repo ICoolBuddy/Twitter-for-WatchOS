@@ -182,6 +182,17 @@ enum DraftStore {
 
     static func saveFailed(_ text: String, replyTo: String?, account: String? = DraftStore.account) {
         UserDefaults.standard.set(text, forKey: key(replyTo, account))
+        UserDefaults.standard.removeObject(forKey: key(replyTo, account) + ".why")
+    }
+
+    /// Why it is still here, kept with the text: "Not sure it was posted" read "Post not sent"
+    /// after coming back to the screen. No reason = no answer was ever seen.
+    static func reason(replyTo: String?) -> String {
+        UserDefaults.standard.string(forKey: key(replyTo, account) + ".why") ?? XError.sendUnknownText
+    }
+
+    static func saveReason(_ why: String, replyTo: String?, account: String?) {
+        UserDefaults.standard.set(why, forKey: key(replyTo, account) + ".why")
     }
 
     /// Texts on their way to X right now. The draft is stored before it is sent, so another
@@ -199,6 +210,7 @@ enum DraftStore {
 
     static func clear(replyTo: String?, account: String? = DraftStore.account) {
         UserDefaults.standard.removeObject(forKey: key(replyTo, account))
+        UserDefaults.standard.removeObject(forKey: key(replyTo, account) + ".why")
     }
 }
 

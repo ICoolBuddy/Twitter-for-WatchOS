@@ -31,6 +31,8 @@ enum UnreadAlerts {
         let last = noted == nil || noted == account ? defaults.integer(forKey: lastKey) : 0
         defaults.set(unread, forKey: lastKey)
         defaults.set(account, forKey: lastAccountKey)
+        // Read on the iPhone meanwhile: "4 new" is no longer true.
+        if unread == 0 { UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: [identifier]) }
         guard isEnabled, unread > last, WKApplication.shared().applicationState != .active else { return }
         let content = UNMutableNotificationContent()
         content.title = "Perch"

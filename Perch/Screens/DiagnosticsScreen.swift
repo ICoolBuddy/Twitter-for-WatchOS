@@ -48,7 +48,7 @@ struct DiagnosticsScreen: View {
                 refreshEndpoints()
             } label: {
                 HStack {
-                    Text("Refresh endpoints")
+                    Text("Update endpoints")
                     if busy == .endpoints { Spacer(); ProgressView() }
                 }
             }

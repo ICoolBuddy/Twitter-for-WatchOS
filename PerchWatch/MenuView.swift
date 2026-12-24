@@ -125,7 +125,7 @@ struct MenuView: View {
     /// The active account's own unsent text.
     private func loadDraft() {
         let saved = DraftStore.failed(replyTo: nil)
-        failedReason = nil
+        failedReason = saved == nil ? nil : DraftStore.reason(replyTo: nil)
         tooLongMessage = saved.flatMap(TweetText.tooLong)
         failedPost = tooLongMessage == nil ? saved : nil
     }
@@ -207,7 +207,11 @@ struct MenuView: View {
                 Haptics.failure()
                 posting = false
                 let e = XError.from(error)
-                if e.isDuplicatePost { DraftStore.clear(replyTo: nil, account: account) }
+                if e.isDuplicatePost {
+                    DraftStore.clear(replyTo: nil, account: account)
+                } else {
+                    DraftStore.saveReason(e.sendFailureText, replyTo: nil, account: account)
+                }
                 loadDraft()
                 guard account == DraftStore.account else { return }
                 failedReason = e.sendFailureText
@@ -251,6 +255,7 @@ struct MenuView: View {
             }
             .buttonStyle(.swipeSafe)
             .accessibilityIdentifier("menu.account")
+            .accessibilityHint("Switches account")
             .frame(maxWidth: .infinity)
         } else if let viewer = app.viewer {
             Button {
@@ -337,7 +342,7 @@ struct AccountPicker: View {
                 }
 
                 if app.accounts.isEmpty {
-                    Text("No accounts yet.")
+                    Text("No accounts yet")
                         .foregroundStyle(.secondary)
                 }
 

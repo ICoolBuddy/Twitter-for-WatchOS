@@ -162,6 +162,15 @@ struct ProfileContent: View {
                 if let u = user {
                     header(u)
                     followButton
+                    // Next to the button it is about, not under the bio.
+                    if let error {
+                        Text(error.localizedDescription)
+                            .font(.caption2)
+                            .foregroundStyle(.orange)
+                            .frame(maxWidth: .infinity)
+                            .multilineTextAlignment(.center)
+                            .padding(.vertical, 4)
+                    }
                     if !u.bio.isEmpty { bio(u.bio) }
                     countsRow(u)
                     PostSeparator().padding(.vertical, 6)
@@ -175,11 +184,6 @@ struct ProfileContent: View {
                 if let error, user == nil {
                     ErrorStateView(error: error) { await loadProfile() }
                         .padding(.vertical, 8)
-                } else if let error, user != nil {
-                    Text(error.localizedDescription)
-                        .font(.caption2)
-                        .foregroundStyle(.orange)
-                        .padding(.vertical, 4)
                 }
 
                 if user != nil { postsSection }
@@ -255,6 +259,7 @@ struct ProfileContent: View {
                 guard !SwipeGuard.isActive else { return }
                 withAnimation(.easeOut(duration: 0.2)) { wholeBio.toggle() }
             }
+            .accessibilityAddTraits(.isButton)
             .accessibilityHint(wholeBio ? "Shows less" : "Shows all of it")
     }
 
@@ -282,6 +287,7 @@ struct ProfileContent: View {
         }
         .frame(maxWidth: .infinity)
         .multilineTextAlignment(.center)
+        .accessibilityElement(children: .combine)
     }
 
     @ViewBuilder
@@ -313,7 +319,7 @@ struct ProfileContent: View {
 
     @ViewBuilder
     private var postsSection: some View {
-        PagedListStatus(list: list, emptyText: "No posts yet.")
+        PagedListStatus(list: list, emptyText: "No posts yet")
         ForEach(list.items) { item in
             TimelineItemRows(item: item,
                              onOpenProfile: { otherProfile = ProfileTarget(user: $0) },
@@ -327,7 +333,11 @@ struct ProfileContent: View {
     // MARK: Loading
 
     private func start() async {
-        if loadedFor == account { return }
+        if loadedFor == account {
+            // Covered by another screen while the posts were loading, which cancelled them.
+            if !list.hasLoadedFirstPage, !list.isFetching { await list.refresh(merge: !list.isEmpty) }
+            return
+        }
         if user == nil, let cached = target.user { apply(cached, epoch: followEpoch) }
         await loadProfile()
     }

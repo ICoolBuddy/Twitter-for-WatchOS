@@ -91,7 +91,12 @@ public struct SyncPayload: Codable, Sendable, Equatable {
                 // Payload from an older iPhone build: a single account.
                 _ = await store.upsertAccount(credentials, user: nil)
             }
-            if let config { await store.mergeConfig(config) }
+            if let config {
+                // The Watch may have read X's newer list itself ("Update endpoints"): an older
+                // one from the iPhone only adds what is missing.
+                let own = await store.config
+                await store.setConfig(config.updatedAt >= own.updatedAt ? own.merging(config) : config.merging(own))
+            }
             // The Watch renews its key itself when X turns one down: an older one from the
             // iPhone must not replace it.
             if let material {

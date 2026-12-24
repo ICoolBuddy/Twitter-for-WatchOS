@@ -335,6 +335,8 @@ final class PhoneSync: NSObject, ObservableObject, SyncChannel {
     /// nil: nothing to say. An iPhone that is merely empty (new, restored, a first login
     /// that was turned down) must not log the Watch out; a real logout sets `logoutPending`.
     private func payload() async -> SyncPayload? {
+        // Not before X has answered; `login` asks for a send when it is done.
+        if AppModel.shared.isVerifyingLogin { return nil }
         let store = AppModel.shared.store
         let accounts = await store.accounts
         guard !accounts.isEmpty || logoutPending else { return nil }
@@ -422,7 +424,14 @@ final class PhoneSync: NSObject, ObservableObject, SyncChannel {
         }
         if message["request"] as? String == "sync" {
             // The Watch also asks when X has signed it out: does this login still work?
-            AppModel.shared.recheckViewer()
+            // About the Watch's account: this iPhone's own may be another one.
+            let expired = message["expired"] as? String
+            Task {
+                if let expired, AppModel.shared.accounts.contains(where: { $0.id == expired }) {
+                    await AppModel.shared.switchAccount(to: expired)
+                }
+                AppModel.shared.recheckViewer()
+            }
             if message["wantConfig"] as? Bool == true { pendingWantConfig = true }
             // The Watch tells us what it already has; resend when we are ahead.
             if let raw = message["applied"] as? String, let applied = Self.parseIdentity(raw),

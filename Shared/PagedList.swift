@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 import SwiftUI
 import XKit
@@ -101,6 +102,19 @@ final class PagedList<Item: Identifiable & Hashable>: ObservableObject {
     init(maxItems: Int = 300, fetch: @escaping (String?) async throws -> Page) {
         self.fetch = fetch
         self.maxItems = maxItems
+        deletions = DeletedPosts.added.sink { [weak self] _ in self?.dropDeleted() }
+    }
+
+    private var deletions: AnyCancellable?
+
+    private func dropDeleted() {
+        func kept(_ item: Item) -> Item? {
+            guard let row = item as? TimelineItem else { return item }
+            return row.withoutDeleted as? Item
+        }
+        let left = items.compactMap(kept)
+        if left != items { items = left }
+        waiting = waiting.compactMap(kept)
     }
 
     var isEmpty: Bool { items.isEmpty }
@@ -439,7 +453,12 @@ final class PagedList<Item: Identifiable & Hashable>: ObservableObject {
         error = nil
         let retryRefresh = lastFailure == .refresh || cursor == nil || reachedEnd
         lastFailure = nil
-        if retryRefresh { Task { await refresh(merge: !items.isEmpty) } } else { loadMore() }
+        guard retryRefresh else { loadMore(); return }
+        Task {
+            await refresh(merge: !items.isEmpty)
+            // The last rows are on screen already and will not ask again: Retry added nothing.
+            if let at = readerAt.flatMap({ position[$0] }) { loadMoreIfNeeded(row: at) }
+        }
     }
 
     func cancel() { loadTask?.cancel() }
@@ -602,12 +621,47 @@ extension TimelineItem {
         switch self {
         case .tweet(let t):
             let shown = t.displayed
-            return shown.text.isEmpty && shown.media.isEmpty && shown.quotedTweet == nil
+            return (shown.text.isEmpty && shown.media.isEmpty && shown.quotedTweet == nil) || DeletedPosts.contains(shown.id)
         case .conversation(let tweets):
-            return tweets.allSatisfy { $0.text.isEmpty && $0.media.isEmpty && $0.quotedTweet == nil }
+            return tweets.allSatisfy { ($0.text.isEmpty && $0.media.isEmpty && $0.quotedTweet == nil) || DeletedPosts.contains($0.id) }
         case .user:
             return false
         }
+    }
+
+    /// Without the posts deleted here; nil when nothing is left.
+    var withoutDeleted: TimelineItem? {
+        switch self {
+        case .tweet(let t):
+            return DeletedPosts.contains(t.displayed.id) ? nil : self
+        case .conversation(let tweets):
+            let left = tweets.filter { !DeletedPosts.contains($0.id) }
+            if left.count == tweets.count { return self }
+            return left.isEmpty ? nil : left.count == 1 ? .tweet(left[0]) : .conversation(left)
+        case .user:
+            return self
+        }
+    }
+}
+
+/// Own posts deleted from this Watch: the stored lists still have them.
+enum DeletedPosts {
+    private static let key = "perch.deletedPosts"
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var ids = UserDefaults.standard.stringArray(forKey: key) ?? []
+    /// Every list on screen takes the post out.
+    static let added = PassthroughSubject<String, Never>()
+
+    static func contains(_ id: String) -> Bool { lock.withLock { ids.contains(id) } }
+
+    @MainActor
+    static func add(_ id: String) {
+        let all = lock.withLock {
+            ids = Array((ids.filter { $0 != id } + [id]).suffix(100))
+            return ids
+        }
+        UserDefaults.standard.set(all, forKey: key)
+        added.send(id)
     }
 }
 

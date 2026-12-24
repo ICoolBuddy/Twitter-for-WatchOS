@@ -92,8 +92,15 @@ public enum XParser {
             switch t {
             case "TimelineAddEntries":
                 ins["entries"].array.forEach(handle(entry:))
-            case "TimelineReplaceEntry", "TimelinePinEntry":
+            case "TimelineReplaceEntry":
                 handle(entry: ins["entry"])
+            case "TimelinePinEntry":
+                let before = items.count
+                handle(entry: ins["entry"])
+                if items.count > before, case .tweet(var pinned) = items[before] {
+                    pinned.isPinned = true
+                    items[before] = .tweet(pinned)
+                }
             case "TimelineAddToModule":
                 for mi in ins["moduleItems"].array {
                     if let item = timelineItem(from: mi["item"]["itemContent"]) {
@@ -282,9 +289,11 @@ public enum XParser {
         let quotePermalink = v("quoted_status_permalink")["url"].string
         for u in urls {
             if let short = u["url"].string {
-                let display = u["expanded_url"].string ?? u["display_url"].string ?? short
+                let whole = u["expanded_url"].string ?? u["display_url"].string ?? short
+                // As X shows it, "example.com/2026/12/a-long…": whole addresses filled the screen.
+                let display = u["display_url"].string ?? whole
                 let isQuoteLink = quoted != nil
-                    && (short == quotePermalink || isStatusLink(display, id: quoted?.id))
+                    && (short == quotePermalink || isStatusLink(whole, id: quoted?.id))
                 text = text.replacingOccurrences(of: short, with: isQuoteLink ? "" : display)
             }
         }
@@ -389,7 +398,7 @@ public enum XParser {
         if bioURLs.isEmpty { bioURLs = v("entities")["description"]["urls"].array }
         for u in bioURLs {
             if let short = u["url"].string {
-                bio = bio.replacingOccurrences(of: short, with: u["expanded_url"].string ?? short)
+                bio = bio.replacingOccurrences(of: short, with: u["display_url"].string ?? u["expanded_url"].string ?? short)
             }
         }
         // `banner.image_url` is already a complete image URL (append nothing); the legacy

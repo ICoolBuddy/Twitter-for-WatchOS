@@ -210,7 +210,11 @@ final class VideoPlayback: ObservableObject {
         if by < 0, position > 3 {
             scrub(bySeconds: -position)
         } else {
-            lineUp(from: (place + by + clips.count) % clips.count)
+            var target = place
+            repeat {
+                target = (target + by + clips.count) % clips.count
+            } while unplayable.contains(clips[target].id) && target != place
+            lineUp(from: target)
             position = 0
             duration = 0
             log("stepped")
@@ -443,10 +447,13 @@ final class VideoPlayback: ObservableObject {
         loading = true
         buffered = 0
         duration = 0
+        let left = position         // it failed half way: go on there
         position = 0
         scrubTarget = nil
         if clips.isEmpty {
-            player.replaceCurrentItem(with: AVPlayerItem(url: levels[level].url))
+            let item = AVPlayerItem(url: levels[level].url)
+            if left > 1 { item.seek(to: CMTime(seconds: left, preferredTimescale: 600), completionHandler: nil) }
+            player.replaceCurrentItem(with: item)
         } else {
             startClips()
         }
@@ -549,13 +556,18 @@ final class VideoPlayback: ObservableObject {
     // MARK: Controls
 
     func togglePlayPause() {
-        if player.timeControlStatus == .playing {
+        // Not only `.playing`: while it buffers a pause must hold too.
+        if player.timeControlStatus != .paused {
             readerPaused = true
             player.pause()
         } else {
             resume()
         }
         isPlaying = player.timeControlStatus == .playing || player.rate > 0
+        // The ticker sees no change any more, so its part is done here.
+        log(isPlaying ? "plays, by hand" : "paused, by hand")
+        if isPlaying { keepTitle() }
+        updateNowPlaying(force: true)
     }
 
     func replay() {
@@ -733,7 +745,8 @@ final class VideoPlayback: ObservableObject {
                 return
             }
             if failed == nil {
-                failed = network ? "Video timed out" : (item.error?.localizedDescription ?? "Video unavailable")
+                failed = network ? "Couldn't load the video" : "Video unavailable"
+                log("failed: \(error?.domain ?? "?") \(error?.code ?? 0)")
             }
             return
         }

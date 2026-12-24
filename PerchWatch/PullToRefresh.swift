@@ -439,6 +439,8 @@ final class StatusLine: ObservableObject {
     @Published private(set) var message: Message?
     private var owner: UUID?
     private var hide: Task<Void, Never>?
+    /// Said while a refresh was running.
+    private var held: Message?
 
     static var appear: Animation { .spring(response: 0.32, dampingFraction: 0.86) }
 
@@ -452,6 +454,12 @@ final class StatusLine: ObservableObject {
     func end(_ result: Message?, by id: UUID) {
         guard owner == id else { return }
         owner = nil
+        // A tap that X refused, or that waits, matters more than "up to date".
+        if let held {
+            self.held = nil
+            show(held, for: 2)
+            return
+        }
         guard let result else {
             withAnimation(.easeOut(duration: 0.25)) { message = nil }
             return
@@ -461,7 +469,7 @@ final class StatusLine: ObservableObject {
 
     func say(_ message: Message) {
         // A refresh that is still running has its say when it ends.
-        guard owner == nil else { return }
+        guard owner == nil else { held = message; return }
         show(message, for: 2)
     }
 

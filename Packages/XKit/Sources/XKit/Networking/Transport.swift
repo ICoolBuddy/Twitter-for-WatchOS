@@ -250,12 +250,12 @@ public enum XError: Error, Sendable, Equatable, LocalizedError {
     public var errorDescription: String? {
         switch self {
         case .notLoggedIn: return "Not logged in. Log in on your iPhone."
-        case .unauthorized: return "Your X session expired. Please log in again."
+        case .unauthorized: return "X signed you out."
         case .forbidden(let m): return m.isEmpty ? "X didn't allow this." : "X didn't allow this: \(m)"
         case .refused: return "X turned the request away. Try again in a moment."
-        case .transactionRejected: return "X didn't accept Perch's signing key. Renew it below."
+        case .transactionRejected: return "X didn't accept Perch's signing key. Refresh it in Settings > Debug."
         case .accountChanged: return "The account changed while loading."
-        case .notFound: return "X changed something Perch relies on. Update Perch's endpoint list below."
+        case .notFound: return "X changed something. Update endpoints in Settings > Debug."
         case .rateLimited(let until):
             if let until { return "Rate limited by X. Try again \(RelativeTime.short(until, future: true))." }
             return "Rate limited by X. Try again later."
@@ -263,7 +263,7 @@ public enum XError: Error, Sendable, Equatable, LocalizedError {
         case .network(let m): return m
         case .graphQL(let m): return m.first ?? "X returned an error."
         case .missingOperation, .schemaChanged:
-            return "X changed something Perch relies on. Update Perch's endpoint list below."
+            return "X changed something. Update endpoints in Settings > Debug."
         case .decoding: return "Perch couldn't read X's answer."
         }
     }
@@ -314,6 +314,9 @@ public enum XError: Error, Sendable, Equatable, LocalizedError {
         return nil
     }
 
+    /// Also for a draft whose send never got an answer (Perch was closed meanwhile).
+    public static let sendUnknownText = "Not sure it was posted. Check before sending again."
+
     /// Why a post or reply is not on X, for the person who wrote it. After a lost answer
     /// nobody knows whether it arrived, and the words say so.
     public var sendFailureText: String {
@@ -322,7 +325,9 @@ public enum XError: Error, Sendable, Equatable, LocalizedError {
         case .network(let m) where m.lowercased().contains("offline"):
             return "No connection. Not sent."
         case .network, .server, .decoding:
-            return "Not sure it was posted. Check before sending again."
+            return Self.sendUnknownText
+        case .notFound, .missingOperation, .schemaChanged, .transactionRejected, .unauthorized, .notLoggedIn:
+            return "Not sent. " + (errorDescription ?? "")
         default:
             return errorDescription ?? "Not sent."
         }
@@ -356,13 +361,25 @@ public enum RelativeTime {
     public static func ago(_ date: Date, now: Date = Date()) -> String {
         let seconds = now.timeIntervalSince(date)
         if seconds < 10 { return "just now" }
-        return seconds < 86_400 * 7 ? short(date, now: now) + " ago" : "on " + short(date, now: now)
+        if seconds < 86_400 * 7 { return short(date, now: now) + " ago" }
+        return (needsYear(date, now: now) ? "in " : "on ") + short(date, now: now)
+    }
+
+    /// "Nov 16" of another year read as last month's. A few weeks back over New Year it is clear.
+    private static func needsYear(_ date: Date, now: Date) -> Bool {
+        abs(now.timeIntervalSince(date)) > 86_400 * 180
+            && !Calendar.current.isDate(date, equalTo: now, toGranularity: .year)
     }
 
     /// Created once: a `DateFormatter` per row render is expensive on the Watch.
     nonisolated(unsafe) private static let formatter: DateFormatter = {
         let f = DateFormatter()
         f.dateFormat = "MMM d"
+        return f
+    }()
+    nonisolated(unsafe) private static let yearFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.dateFormat = "MMM yyyy"
         return f
     }()
     private static let formatterLock = NSLock()
@@ -378,7 +395,7 @@ public enum RelativeTime {
         default:
             formatterLock.lock()
             defer { formatterLock.unlock() }
-            return formatter.string(from: date)
+            return (needsYear(date, now: now) ? yearFormatter : formatter).string(from: date)
         }
         return future ? "in " + v : v
     }

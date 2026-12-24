@@ -36,6 +36,9 @@ public actor XSessionStore {
     /// unlock): "no accounts" is not known, and nothing may be written over them.
     private var unread = false
 
+    /// Not read yet: "no accounts" must not be taken for a logout.
+    public var isUnread: Bool { unread }
+
     /// Reads the accounts again if the first try came before the first unlock.
     public func readAgainIfLocked() {
         guard unread, !keychain.isLocked(account: Self.accountsKey) else { return }

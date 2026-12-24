@@ -24,10 +24,15 @@ struct PerchWatchApp: App {
         // Logout clears the cached threads/profiles (they carry the account's like/follow
         // state). Saved posts and the image cache stay: the user decided (2026-11-18)
         // that downloads they made on purpose survive a logout.
-        AppModel.shared.onLogout = { OfflineCache.clear(); VideoStore.shared.clear() }
+        AppModel.shared.onLogout = {
+            OfflineCache.clear()
+            VideoStore.shared.clear()
+            UnreadAlerts.clear()
+            RecentSearches.clear()
+        }
         // Cached threads/profiles are per account; a removed account's go with it.
         AppModel.shared.onActiveAccountChange = { OfflineCache.setNamespace($0) }
-        AppModel.shared.onAccountRemoved = { OfflineCache.clear(accountId: $0); VideoStore.shared.clear() }
+        AppModel.shared.onAccountRemoved = { OfflineCache.clear(accountId: $0); VideoStore.shared.clear(); RecentSearches.clear($0) }
         // Until X answers, the count the face already shows.
         AppModel.shared.storedUnread = { id in
             guard PerchSettings.isOn(PerchSettings.checkNotifications),
@@ -395,7 +400,7 @@ struct SessionExpiredBanner: View {
             requested = true
         } label: {
             VStack(spacing: 1) {
-                Label("Session expired", systemImage: "person.crop.circle.badge.exclamationmark")
+                Label("X signed you out", systemImage: "person.crop.circle.badge.exclamationmark")
                     .font(.system(size: 13, weight: .semibold))
                 Text(requested ? "Asked your iPhone…" : "Open Perch on your iPhone")
                     .font(.system(size: 11))
@@ -694,6 +699,15 @@ struct RootPager: View {
             syncVisibility()
             // Entered on an open post or photo: the feeds get their turn on the way back.
             if active, wasLeft { refreshIfStale() }
+        }
+        // The same for a photo or video, and for a session that was over: the turn stayed
+        // open, and a wrist raise much later took the reader's place away.
+        .onReceive(MediaPresenter.shared.$target.map { $0 == nil }.removeDuplicates().dropFirst()
+            .receive(on: RunLoop.main)) { closed in
+            if closed, wasLeft { refreshIfStale() }
+        }
+        .onChange(of: app.sessionExpired) { _, expired in
+            if !expired, wasLeft { refreshIfStale() }
         }
         // The pager builds a page only when it is first selected, so without this the
         // off-screen feed had no real fetch and was only refreshed on arrival. Start

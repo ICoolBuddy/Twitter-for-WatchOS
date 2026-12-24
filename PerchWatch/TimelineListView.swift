@@ -27,6 +27,14 @@ struct TimelineListView: View {
                     StaleListNote(error: error, updated: list.lastUpdated).padding(.bottom, 4)
                 }
                 PagedListStatus(list: list, emptyText: emptyText)
+                // The last one was un-marked here: a black screen, and no row to ask for more.
+                if !list.isEmpty, visibleItems.isEmpty, !list.isFetching {
+                    Text(emptyText)
+                        .font(.system(size: 15, weight: .semibold))
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 30)
+                        .onAppear { list.loadMore() }
+                }
 
                 ForEach(visibleItems) { item in
                     TimelineItemRows(item: item,
@@ -73,7 +81,7 @@ struct TimelineListView: View {
     }
 
     private var emptyText: String {
-        kind == .likes ? "No likes yet." : "No bookmarks yet."
+        kind == .likes ? "No likes yet" : "No bookmarks yet"
     }
 
     /// Includes the viewer id: Likes needs it, and AppModel loads it on its own, so the

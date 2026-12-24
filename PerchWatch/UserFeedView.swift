@@ -20,7 +20,7 @@ struct UserFeedView: View {
     var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
-                PagedListStatus(list: list, emptyText: "No posts yet.")
+                PagedListStatus(list: list, emptyText: "No posts yet")
 
                 ForEach(list.items) { item in
                     TimelineItemRows(item: item,

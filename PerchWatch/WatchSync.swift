@@ -84,7 +84,7 @@ final class WatchSync: NSObject, ObservableObject, SyncChannel {
     func start() {
         guard !started else { return }
         started = true
-        guard WCSession.isSupported() else { status = .unavailable("Unsupported"); return }
+        guard WCSession.isSupported() else { status = .unavailable("Couldn't reach your iPhone"); return }
         WCSession.default.delegate = self
         WCSession.default.activate()
         AppModel.shared.sync = self
@@ -120,12 +120,14 @@ final class WatchSync: NSObject, ObservableObject, SyncChannel {
         requestWaiting = false
         var message: [String: Any] = ["request": "sync"]
         if wantConfig { message["wantConfig"] = true }
+        // Which login ended: the iPhone asked X about its own, and said all was well.
+        if AppModel.shared.sessionExpired, let id = AppModel.shared.activeAccountId { message["expired"] = id }
         // Tell the iPhone what we already applied, so it can resend when it is ahead.
         if let applied { message["applied"] = "\(applied.origin):\(applied.seq)" }
         if s.isReachable {
             // A message wakes the iPhone app; the queued transfer covers "not reachable".
             s.sendMessage(message, replyHandler: { _ in }, errorHandler: { error in
-                Task { @MainActor in self.status = .failed("iPhone error: \(error.localizedDescription)") }
+                Task { @MainActor in self.status = .failed("Couldn't reach your iPhone. Try again.") }
             })
         } else {
             s.transferUserInfo(message)
@@ -152,7 +154,7 @@ final class WatchSync: NSObject, ObservableObject, SyncChannel {
         guard let data = dict[SyncPayload.key] as? Data else { return }
         lastPayloadBytes = data.count
         guard let p = try? SyncPayload.decode(data) else {
-            status = .failed("Payload not understood")
+            status = .failed("Update Perch on your iPhone and Watch")
             return
         }
         apply(p)
@@ -220,7 +222,7 @@ final class WatchSync: NSObject, ObservableObject, SyncChannel {
         // The iPhone sends its ~35 KB endpoint config only when it changed: a Watch
         // that missed it (fresh install, lost context) asks for it once.
         if let theirs = p.configUpdatedAt, p.config == nil,
-           theirs != (await AppModel.shared.store.config.updatedAt),
+           theirs > (await AppModel.shared.store.config.updatedAt),
            theirs != requestedConfigVersion {
             requestedConfigVersion = theirs
             request(wantConfig: true)
@@ -272,7 +274,7 @@ extension WatchSync: WCSessionDelegate {
         let box = MessageBox(session.receivedApplicationContext)
         Task { @MainActor in
             guard activationState == .activated else {
-                self.status = .unavailable("Inactive")
+                self.status = .unavailable("Couldn't reach your iPhone")
                 return
             }
             SavedSender.shared.resume()

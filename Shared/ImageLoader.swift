@@ -196,7 +196,10 @@ final class ImageLoader: @unchecked Sendable {
         // Images are most of the traffic: let the link-speed estimate see them.
         TransferMonitor.shared.record(bytes: downloaded.count, over: Date().timeIntervalSince(startedAt))
         if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
-            if (400..<500).contains(http.statusCode) { markPermanentFailure(url) }
+            // 408 and 429 pass: such a photo stayed broken until Perch was started again.
+            if (400..<500).contains(http.statusCode), http.statusCode != 408, http.statusCode != 429 {
+                markPermanentFailure(url)
+            }
             throw URLError(.badServerResponse)
         }
         guard let img = Self.downsample(downloaded, maxPixel: maxPixel) else {

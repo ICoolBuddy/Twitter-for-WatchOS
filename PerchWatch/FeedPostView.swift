@@ -256,6 +256,12 @@ struct FeedPostView: View {
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
             }
+            if tweet.isPinned == true {
+                // Often years old, and first in the list.
+                Label("Pinned", systemImage: "pin.fill")
+                    .font(.system(size: bannerFont))
+                    .foregroundStyle(.secondary)
+            }
             if t.isTombstone {
                 Text(t.tombstoneText ?? "Unavailable")
                     .font(bodyFont)

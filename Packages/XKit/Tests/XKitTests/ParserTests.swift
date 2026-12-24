@@ -26,7 +26,7 @@ final class ParserTests: XCTestCase {
         XCTAssertEqual(t1.author.screenName, "ada_example")
         XCTAssertEqual(t1.author.name, "Ada Example")
         XCTAssertTrue(t1.author.isVerified)
-        XCTAssertEqual(t1.text, "Hello from a mock timeline! Read more https://example.com/post")
+        XCTAssertEqual(t1.text, "Hello from a mock timeline! Read more example.com/post")
         XCTAssertEqual(t1.likeCount, 42)
         XCTAssertEqual(t1.retweetCount, 7)
         XCTAssertEqual(t1.replyCount, 3)

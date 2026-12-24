@@ -31,6 +31,10 @@ enum FixtureHarness {
         let client = FixtureXClient(library: library, longPostFirst: screen == .longpost)
         AppModel.shared.installDebugSession(client: client, viewer: library.viewer)
         if UserDefaults.standard.bool(forKey: "PerchFixtureClips") { saveClips() }
+        if UserDefaults.standard.bool(forKey: "PerchFixtureSearches") {
+            RecentSearches.clear()
+            for q in ["apple watch", "from:ada_example", "swiftui"] { RecentSearches.add(q, for: AppModel.shared.activeAccountId) }
+        }
     }
 
     /// `-PerchFixtureClips YES`: three saved videos, wide, tall (silent) and square, 4 s each,

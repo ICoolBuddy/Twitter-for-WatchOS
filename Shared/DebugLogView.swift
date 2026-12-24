@@ -8,7 +8,7 @@ struct DebugLogView: View {
     var body: some View {
         List {
             if entries.isEmpty {
-                Text("No requests yet.").foregroundStyle(.secondary)
+                Text("No requests yet").foregroundStyle(.secondary)
             }
             ForEach(entries) { e in
                 VStack(alignment: .leading, spacing: 2) {
@@ -26,7 +26,7 @@ struct DebugLogView: View {
                 }
             }
         }
-        .screenTitle("Requests")
+        .screenTitle("Request log")
         .task { entries = await RequestLog.shared.all() }
         .refreshable { entries = await RequestLog.shared.all() }
         .toolbar {

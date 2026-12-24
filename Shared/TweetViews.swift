@@ -412,6 +412,7 @@ struct PostActionRow: View {
     @AppStorage(PerchSettings.showCounts) private var showCounts = true
     @State private var sendingReply = false
     @State private var replyStatus: String?
+    private static let sendingText = "Sending…"
     @State private var statusToken = 0
     /// The text of a reply that failed, kept so it can be sent again instead of
     /// making the reader dictate it twice.
@@ -461,7 +462,7 @@ struct PostActionRow: View {
                         .font(.caption2)
                         .foregroundStyle(.orange)
                         .multilineTextAlignment(.center)
-                        .lineLimit(3)
+                        .lineLimit(4)
                     HStack(spacing: 8) {
                         smallButton("Send again") { send(failedReply) }
                         smallButton("Discard") {
@@ -507,12 +508,13 @@ struct PostActionRow: View {
         guard !sendingReply else { return }
         if DraftStore.isSending(replyTo: tweet.id) {
             failedReply = nil
-            replyStatus = "Sending…"
+            replyStatus = Self.sendingText
             return
         }
         let saved = DraftStore.failed(replyTo: tweet.id)
         tooLongMessage = saved.flatMap(TweetText.tooLong)
         failedReply = tooLongMessage == nil ? saved : nil
+        failedReason = saved == nil ? nil : DraftStore.reason(replyTo: tweet.id)
     }
 
     private func smallButton(_ title: String, _ action: @escaping () -> Void) -> some View {
@@ -540,7 +542,8 @@ struct PostActionRow: View {
             send(text)
         })
         .buttonStyle(.swipeSafe)
-        .disabled(sendingReply)
+        // Also while another row sends one for this post: what was dictated here was lost.
+        .disabled(sendingReply || replyStatus == Self.sendingText)
         .accessibilityLabel("Reply")
         .accessibilityValue(shownReplyCount > 0 ? "\(shownReplyCount)" : "")
         #else
@@ -637,7 +640,7 @@ struct PostActionRow: View {
         sendingReply = true
         statusToken += 1
         let token = statusToken
-        replyStatus = "Sending…"
+        replyStatus = Self.sendingText
         Task {
             do {
                 _ = try await client.createTweet(text: body, replyTo: replyTo)
@@ -658,7 +661,11 @@ struct PostActionRow: View {
                 Haptics.failure()
                 let e = XError.from(error)
                 // X has it already: sending it again can never work.
-                if e.isDuplicatePost { DraftStore.clear(replyTo: replyTo, account: account) }
+                if e.isDuplicatePost {
+                    DraftStore.clear(replyTo: replyTo, account: account)
+                } else {
+                    DraftStore.saveReason(e.sendFailureText, replyTo: replyTo, account: account)
+                }
                 DraftStore.ended(replyTo: replyTo, account: account)
                 sendingReply = false
                 withAnimation(.easeOut(duration: 0.15)) {
@@ -743,7 +750,7 @@ struct ErrorStateView: View {
                 }
                 .disabled(working)
             case .refreshMaterial:
-                wideButton(working ? "Renewing…" : "Renew signing key") {
+                wideButton(working ? "Refreshing…" : "Refresh signing key") {
                     recover { try await app.refreshMaterial() }
                 }
                 .disabled(working)

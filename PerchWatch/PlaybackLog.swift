@@ -36,7 +36,7 @@ struct PlaybackLogView: View {
     var body: some View {
         List {
             if lines.isEmpty {
-                Text("Nothing yet.").foregroundStyle(.secondary)
+                Text("Nothing yet").foregroundStyle(.secondary)
             }
             ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
                 Text(line).font(.caption2.monospaced())
@@ -48,7 +48,7 @@ struct PlaybackLogView: View {
                 }
             }
         }
-        .screenTitle("Playback")
+        .screenTitle("Playback log")
         .onAppear { lines = PlaybackLog.lines.reversed() }
     }
 }

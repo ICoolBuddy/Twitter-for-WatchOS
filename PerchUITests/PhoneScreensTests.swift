@@ -94,7 +94,7 @@ final class PhoneScreensTests: PhoneUITestCase {
     @MainActor
     func testDebugPage() {
         checkAllAppearances(prefix: "14-debug", open: "debug", watchLink: "upToDate") { app, label in
-            XCTAssertTrue(waitForAnyLabel(app, ["Refresh endpoints"], timeout: 15), "\(label): page missing")
+            XCTAssertTrue(waitForAnyLabel(app, ["Update endpoints"], timeout: 15), "\(label): page missing")
         }
     }
 }
