@@ -59,7 +59,10 @@ struct SavedPage: View {
         let tweet = post.tweet.displayed
         return VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .top, spacing: 8) {
+                // One item for VoiceOver: name, badge, handle and time are too small one by one.
                 TweetHeader(tweet: tweet, localAvatar: store.url(post.avatarFile))
+                    .frame(minHeight: 44)
+                    .accessibilityElement(children: .combine)
                 Menu {
                     if let link = Self.link(tweet) {
                         Button("Open on X", systemImage: "safari") { openURL(link) }

@@ -34,11 +34,19 @@ final class PhoneScreensTests: PhoneUITestCase {
         let photo = button(app, any: ["Cherry tomatoes ripening on a sunny balcony"])
         XCTAssertTrue(photo.waitForExistence(timeout: 15), "no photo")
         photo.tap()
+        // The system's viewer hides its buttons by itself after a few seconds, so a missing X
+        // does not mean it closed. Wait for that, bring them back with a tap, then touch the
+        // place of X: looking for the element first can take longer than it stays.
+        let viewer = app.descendants(matching: .any)["QLPreviewControllerView"]
+        XCTAssertTrue(viewer.waitForExistence(timeout: 10), "the photo did not open")
         let close = button(app, any: ["Done", "Close"])
-        XCTAssertTrue(close.waitForExistence(timeout: 10), "the photo did not open")
-        shot("16-saved-photo")
-        close.tap()
-        XCTAssertTrue(close.waitForNonExistence(timeout: 5), "the photo viewer did not close")
+        XCTAssertTrue(close.waitForNonExistence(timeout: 20), "the viewer kept its buttons")
+        shot("16-saved-photo", settle: 0.5)
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        XCTAssertTrue(close.waitForExistence(timeout: 5), "the viewer's buttons did not come back")
+        let width = app.frame.width
+        app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: width - 38, dy: 84)).tap()
+        XCTAssertTrue(viewer.waitForNonExistence(timeout: 6), "the photo viewer did not close")
         let more = button(app, any: ["More"])
         XCTAssertTrue(more.waitForExistence(timeout: 8), "no menu")
         more.tap()
