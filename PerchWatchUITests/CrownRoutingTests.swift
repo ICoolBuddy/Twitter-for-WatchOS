@@ -1110,8 +1110,14 @@ final class CrownRoutingTests: XCTestCase {
         launch(extra: ["-PerchScreen", "post"])
         Thread.sleep(forTimeInterval: 3)
         shot("170-reply-opened")
-        app.swipeDown(); settle()
+        let opened = read("post")?.y ?? -999
+        for _ in 0..<2 { nudge(from: 0.45, to: 0.88) }
+        settle()
         shot("171-its-parent-above")
+        let above = read("post")?.y ?? 999
+        print("SHOT17 opened at \(opened), after scrolling up \(above)")
+        XCTAssertTrue(opened > -50, "it did not open at the reply")
+        XCTAssertTrue(above < opened - 20, "the post above cannot be reached")
         app.terminate()
         launch()
         guard tap("post.open." + FixtureID.photoPost), probe("post").waitForExistence(timeout: 10) else { XCTFail("no post"); return }

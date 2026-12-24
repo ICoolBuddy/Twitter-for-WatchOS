@@ -155,7 +155,7 @@ struct WatchRootView: View {
                     // a push and a pop, so watchOS is not asked to tear one item down
                     // and insert another while the stack animates.
                     PagerChrome(control: pager) {
-                        RootPager(rootActive: nav.path.isEmpty, control: pager)
+                        RootPager(rootActive: nav.path.isEmpty, mediaOpen: presenter.target != nil, control: pager)
                     }
                     .navigationDestination(for: Route.self) { route in
                         // No custom back item: half of this page's history was spent
@@ -614,6 +614,9 @@ private struct FeedNamePill: View {
 struct RootPager: View {
     /// False while a detail screen is pushed.
     var rootActive = true
+    /// A photo or video lies over everything. A value, not a subscription made in `body`: that one was
+    /// made anew in the very moment the photo closed, and never heard of it (S39).
+    var mediaOpen = false
     @ObservedObject var control: PagerControl
     @EnvironmentObject private var app: AppModel
     @AppStorage(PerchSettings.homeKind) private var kindRaw = HomeKind.forYou.rawValue
@@ -702,9 +705,8 @@ struct RootPager: View {
         }
         // The same for a photo or video, and for a session that was over: the turn stayed
         // open, and a wrist raise much later took the reader's place away.
-        .onReceive(MediaPresenter.shared.$target.map { $0 == nil }.removeDuplicates().dropFirst()
-            .receive(on: RunLoop.main)) { closed in
-            if closed, wasLeft { refreshIfStale() }
+        .onChange(of: mediaOpen) { _, open in
+            if !open, wasLeft { refreshIfStale() }
         }
         .onChange(of: app.sessionExpired) { _, expired in
             if !expired, wasLeft { refreshIfStale() }
@@ -758,7 +760,7 @@ struct RootPager: View {
     /// lowered and raised: the feed on screen, and only if its reader is at the top.
     private func refreshIfStale() {
         guard autoRefreshOnOpen, rootActive, app.canBrowse, !app.sessionExpired,
-              MediaPresenter.shared.target == nil else { return }
+              !mediaOpen, MediaPresenter.shared.target == nil else { return }
         let entered = wasLeft
         wasLeft = false
         let shown = feed(control.lastFeed == 2 ? .following : .forYou)

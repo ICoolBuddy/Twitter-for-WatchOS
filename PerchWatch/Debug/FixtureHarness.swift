@@ -28,6 +28,8 @@ enum FixtureHarness {
 
     private static func apply(_ library: FixtureLibrary, screen: PerchDebugScreen?) {
         if ImageBench.enabled { TimelineDiskCache.clearAll() }
+        // Every launch has all the fixture posts again.
+        UserDefaults.standard.removeObject(forKey: "perch.deletedPosts")
         let client = FixtureXClient(library: library, longPostFirst: screen == .longpost)
         AppModel.shared.installDebugSession(client: client, viewer: library.viewer)
         if UserDefaults.standard.bool(forKey: "PerchFixtureClips") { saveClips() }
