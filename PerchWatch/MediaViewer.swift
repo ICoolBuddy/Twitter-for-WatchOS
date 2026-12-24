@@ -443,9 +443,22 @@ private struct MediaVideoPage: View {
                       width: media.width, height: media.height, altText: media.altText)
     }
 
-    @StateObject private var playback = VideoPlayback()
+    @StateObject private var playback: VideoPlayback
     @State private var volumeHUD: Double?
     @State private var volumeTask: Task<Void, Never>?
+
+    init(media: XMedia, saved: SavedCopy?, clips: [PlaylistClip], title: String?, caption: String?,
+         isActive: Bool, closing: Bool) {
+        self.media = media
+        self.saved = saved
+        self.clips = clips
+        self.title = title
+        self.caption = caption
+        self.isActive = isActive
+        self.closing = closing
+        // The playlist needs a player with a queue; everything else keeps the plain one.
+        _playback = StateObject(wrappedValue: VideoPlayback(playlist: !clips.isEmpty))
+    }
 
     var body: some View {
         ZStack {

@@ -1243,7 +1243,7 @@ final class CrownRoutingTests: XCTestCase {
         XCTAssertEqual(sources.dropFirst().filter { $0 == "stored" }.count, 2, "played from: \(sources)")
     }
 
-    /// SHOT14: the playlists. In A it picks square, wide, tall, in B only tall; plays them as one for longer than they
+    /// SHOT14: the playlists. In A it picks square, wide, tall, in B only tall; plays them for longer than they
     /// last (12 s), so the pictures show every shape and the start over; closes; the choice is
     /// still there after a relaunch.
     func test74_playlist() {

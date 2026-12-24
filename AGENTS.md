@@ -47,9 +47,8 @@ endpoints.json     query IDs, feature flags, signer indices; identical copy in X
 - **Pull to refresh** is custom: watchOS accepts `.refreshable` but draws nothing. Finger and crown have separate thresholds, documented in `PullToRefresh.swift`.
 - `BackgroundAudio` owns the long-form session for all videos: ask at every video with sound and never look at the route first, because the Watch borrows headphones from the iPhone only when an app
   activates. A late answer counts; the session is released 20 s after the last video. Settings → Playback log tells what happened.
-- **Playlists** (Menu → Playlist; three, A B C): saved videos in the order they were tapped, joined by `JoinedVideos` (XKit, `AVMutableComposition`, no new file) into one item that always loops. `VideoPlayback` plays it like
-  any saved video; Now Playing names the clip that is on. watchOS has no `AVVideoComposition` and one track stretches every
-  clip to the first one's shape, so each shape has its own track and `showClip` switches them.
+- **Playlists** (Menu → Playlist; three, A B C): saved videos in the order they were tapped, back to back in an `AVQueuePlayer`, the first one again after the last. `VideoPlayback` keeps three waiting; Now
+  Playing names the one that is on. **Do not join them into one `AVMutableComposition`:** watchOS draws every clip in the shape of the first, also with a track per shape, and has no `AVVideoComposition` (2026-12-24).
 - `SwipeBack` goes back from anywhere on a pushed screen. Button and swipe both use `Navigator.back()`, which calls the page's own `dismiss`: `path.removeLast()` makes the page vanish at once, over black. `SwipeGuard` and `.swipeSafe` stop a tap that ends a swipe.
 - Buttons that Perch draws use `Glass`; titles use `ScreenTitle` (watchOS ignores tint on `navigationTitle`). Text follows `PerchSettings.textScale` and `boldText`.
 - Settings off means no work: with notifications off nothing may request them, with background refresh off Perch does not ask to be woken.

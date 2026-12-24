@@ -13,7 +13,9 @@ import XKit
 /// item for the whole playback is what makes the player behave.
 @MainActor
 final class VideoPlayback: ObservableObject {
-    let player = AVPlayer()
+    let player: AVPlayer
+    /// The same player, when it is the playlist's.
+    private var queue: AVQueuePlayer? { player as? AVQueuePlayer }
 
     /// 0…1 of the video that is downloaded/buffered (drives the loading bar).
     @Published private(set) var buffered: Double = 0
@@ -78,11 +80,12 @@ final class VideoPlayback: ObservableObject {
     /// Played from the copy on the Watch (`VideoStore`), not from the network.
     private(set) var isStored = false
     private var keepAsked = false
-    /// The playlist: these are played as one (`JoinedVideos`) and always start over.
+    /// The playlist: these are played one after the other and start over (`startClips`).
     private var clips: [PlaylistClip] = []
-    private var starts: [(second: Double, clip: PlaylistClip, track: CMPersistentTrackID)] = []
-    private var clipObserver: Any?
-    private var joining: Task<Void, Never>?
+    /// In the player's queue; the first one is on.
+    private var queued: [(item: AVPlayerItem, clip: PlaylistClip)] = []
+    private var nextClip = 0
+    private var unplayable: Set<String> = []
     /// The clip Now Playing names.
     private var namedClip: String?
     /// The page is on screen. The audio session can take seconds to start (the route
@@ -93,6 +96,10 @@ final class VideoPlayback: ObservableObject {
     private static var chosenLevel: [String: Int] = [:]
 
     // MARK: Lifecycle
+
+    init(playlist: Bool = false) {
+        player = playlist ? AVQueuePlayer() : AVPlayer()
+    }
 
     func start(_ media: XMedia, title: String? = nil, caption: String? = nil, clips: [PlaylistClip] = []) {
         wantsPlayback = true
@@ -148,7 +155,7 @@ final class VideoPlayback: ObservableObject {
         if clips.isEmpty {
             player.replaceCurrentItem(with: AVPlayerItem(url: stored ?? levels[level].url))
         } else {
-            joinClips()
+            startClips()
         }
         player.volume = 1
         observeSystemVolume()
@@ -156,7 +163,7 @@ final class VideoPlayback: ObservableObject {
         observeEnd()
         // What loops never pauses at the end: that keeps the system player's end-of-video
         // controls from popping up, and the sound session alive in the background.
-        player.actionAtItemEnd = loops ? .none : .pause
+        player.actionAtItemEnd = !clips.isEmpty ? .advance : loops ? .none : .pause
         player.audiovisualBackgroundPlaybackPolicy = .automatic
         self.title = title
         self.caption = caption
@@ -173,52 +180,62 @@ final class VideoPlayback: ObservableObject {
         askForSession()
     }
 
-    /// Reading the files takes a moment. The audio session is asked for meanwhile; whichever
-    /// comes last starts the player.
-    private func joinClips() {
-        forgetClips()
+    /// The playlist: its videos back to back, the next ones already waiting, and the first one
+    /// again after the last. Not one joined timeline: the player draws everything on it in the
+    /// shape of the first video, also with a track per shape (simulator, 2026-12-24).
+    private func startClips() {
+        queue?.removeAllItems()
+        queued = []
+        nextClip = 0
+        unplayable = []
         namedClip = nil
-        player.replaceCurrentItem(with: nil)
-        let clips = self.clips
-        joining = Task { [weak self] in
-            let movie = await JoinedVideos.make(clips.map(\.file))
-            guard !Task.isCancelled, let self else { return }
-            self.joining = nil
-            guard let movie else {
-                self.failed = "Videos unavailable"
-                return
-            }
-            self.starts = movie.starts.map { (second: $0.second, clip: clips[$0.index], track: $0.track) }
-            self.log("joined \(movie.starts.count) of \(clips.count)")
-            self.player.replaceCurrentItem(with: AVPlayerItem(asset: movie.asset))
-            let times = self.starts.map { NSValue(time: CMTime(seconds: $0.second, preferredTimescale: 600)) }
-            self.clipObserver = self.player.addBoundaryTimeObserver(forTimes: times, queue: .main) { [weak self] in
-                MainActor.assumeIsolated { self?.showClip() }
-            }
-            if self.wantsPlayback, !self.readerPaused, !self.askingSession { self.player.play() }
-        }
+        feedClips()
     }
 
-    private func forgetClips() {
-        joining?.cancel()
-        joining = nil
-        starts = []
-        if let clipObserver { player.removeTimeObserver(clipObserver) }
-        clipObserver = nil
+    /// Drops what has been played and fills up. True when another video is on now.
+    @discardableResult
+    private func feedClips() -> Bool {
+        guard let queue, !clips.isEmpty, unplayable.count < clips.count else { return false }
+        let before = queued.first?.item
+        if let now = queue.currentItem, let place = queued.firstIndex(where: { $0.item === now }) {
+            queued.removeFirst(place)
+        } else if queue.items().isEmpty {
+            queued = []
+        }
+        // Three: a clip of a second or two must not run the queue dry with the wrist down.
+        while queued.count < 3 {
+            let clip = clips[nextClip % clips.count]
+            nextClip = (nextClip + 1) % clips.count
+            guard !unplayable.contains(clip.id) else { continue }
+            let item = AVPlayerItem(url: clip.file)
+            guard queue.canInsert(item, after: nil) else { break }
+            queue.insert(item, after: nil)
+            queued.append((item, clip))
+        }
+        return before != nil && queued.first?.item !== before
     }
 
-    /// Each shape of video has its own track (`JoinedVideos`): only the one that is on is shown.
-    /// Called when a clip begins, and by the ticker for a jump on the time bar.
-    private func showClip(at second: Double? = nil) {
-        guard let first = starts.first, let item = player.currentItem else { return }
-        let now = second ?? player.currentTime().seconds
-        let wanted = (starts.last { $0.second <= now + 0.02 } ?? first).track
-        let pictures = item.tracks.filter { $0.assetTrack?.mediaType == .video }
-        guard pictures.contains(where: { $0.assetTrack?.trackID == wanted }) else { return }
-        for picture in pictures {
-            let on = picture.assetTrack?.trackID == wanted
-            if picture.isEnabled != on { picture.isEnabled = on }
+    private func clipChanged() {
+        guard feedClips() else { return }
+        position = 0
+        duration = 0
+        keepTitle()
+        log("next video")
+    }
+
+    /// A file that cannot be played is passed over; with none left there is something to say.
+    private func skipClip() {
+        guard let bad = queued.first?.clip else { return }
+        unplayable.insert(bad.id)
+        log("not playable")
+        guard unplayable.count < clips.count else {
+            queue?.removeAllItems()
+            queued = []
+            failed = "Videos unavailable"
+            return
         }
+        queue?.advanceToNextItem()
+        clipChanged()
     }
 
     private func askForSession() {
@@ -373,10 +390,10 @@ final class VideoPlayback: ObservableObject {
         scrubTarget = nil
         if clips.isEmpty {
             player.replaceCurrentItem(with: AVPlayerItem(url: levels[level].url))
-            player.play()
         } else {
-            joinClips()
+            startClips()
         }
+        player.play()
         startTicker()
     }
 
@@ -388,8 +405,9 @@ final class VideoPlayback: ObservableObject {
         BackgroundAudio.release(holder)
         retryTask?.cancel()
         retryTask = nil
-        forgetClips()
         clips = []
+        queued = []
+        queue?.removeAllItems()
         player.replaceCurrentItem(with: nil)
         mediaId = nil
         askingSession = false
@@ -443,7 +461,7 @@ final class VideoPlayback: ObservableObject {
         let now = Date()
         let lost = MPNowPlayingInfoCenter.default().nowPlayingInfo?[MPMediaItemPropertyTitle] == nil
         // In the playlist: the author and text of the video that is on right now.
-        let clip = (starts.last { $0.second <= position + 0.05 } ?? starts.first)?.clip
+        let clip = queued.first?.clip
         guard force || lost || clip?.id != namedClip || now.timeIntervalSince(lastNowPlaying) > 4 else { return }
         lastNowPlaying = now
         namedClip = clip?.id
@@ -487,7 +505,6 @@ final class VideoPlayback: ObservableObject {
         scrubTarget = 0
         seekToken += 1
         let token = seekToken
-        showClip(at: 0)
         player.seek(to: .zero) { [weak self] _ in
             Task { @MainActor in
                 guard let self, self.seekToken == token else { return }
@@ -501,7 +518,7 @@ final class VideoPlayback: ObservableObject {
 
     private var isGIF = false
     /// Read at the end, so the setting also counts for a video that is already playing.
-    private var loops: Bool { isGIF || !clips.isEmpty || PerchSettings.isOn(PerchSettings.loopVideos) }
+    private var loops: Bool { isGIF || PerchSettings.isOn(PerchSettings.loopVideos) }
     private var observers: [NSObjectProtocol] = []
 
     /// Here and not in the view: a view does not have to be up to date in the background.
@@ -512,7 +529,13 @@ final class VideoPlayback: ObservableObject {
                                             object: nil, queue: .main) { [weak self] note in
             let item = note.object as? AVPlayerItem
             Task { @MainActor in
-                guard let self, let item, item === self.player.currentItem, self.wantsPlayback else { return }
+                guard let self, let item, self.wantsPlayback else { return }
+                // The queue may already have moved on to the next video.
+                if !self.clips.isEmpty {
+                    self.clipChanged()
+                    return
+                }
+                guard item === self.player.currentItem else { return }
                 if self.loops {
                     self.replay()
                     self.keepTitle()
@@ -621,8 +644,13 @@ final class VideoPlayback: ObservableObject {
     }
 
     private func tick() {
+        if !clips.isEmpty { clipChanged() }
         guard let item = player.currentItem else { return }
         if item.status == .failed {
+            if !clips.isEmpty {
+                skipClip()
+                return
+            }
             // The kept copy cannot be played: away with it, and stream as before.
             if isStored, let mediaId {
                 isStored = false
@@ -654,7 +682,6 @@ final class VideoPlayback: ObservableObject {
         if length.isFinite, length > 0, abs(length - duration) > 0.01 { duration = length }
         let now = player.currentTime().seconds
         if scrubTarget == nil, now.isFinite, abs(now - position) > 0.05 { position = now }
-        if scrubTarget == nil { showClip() }
         let playing = player.timeControlStatus == .playing
         // Replayed or scrubbed back with the system player's own controls: no
         // longer ended, so a later Play (Now Playing, Bluetooth) must not restart.
