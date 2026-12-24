@@ -32,8 +32,8 @@ final class SoundTrackTests: XCTestCase {
             let variants = bitrates.map { XVideoVariant(url: URL(string: "https://e.com/\($0)")!, bitrate: $0, contentType: "video/mp4") }
             return XMedia(id: "1", type: .video, url: base, width: 1, height: 1, variants: variants).mp4sToSave.map(\.lastPathComponent)
         }
-        XCTAssertEqual(urls([2_176_000, 256_000, 832_000]), ["832000", "256000"])
-        XCTAssertEqual(urls([632_000, 10_368_000, 950_000, 2_176_000]), ["950000", "632000"])
+        XCTAssertEqual(urls([2_176_000, 256_000, 832_000]), ["2176000", "832000", "256000"])
+        XCTAssertEqual(urls([632_000, 10_368_000, 950_000, 2_176_000]), ["10368000", "2176000", "950000", "632000"])
         XCTAssertEqual(urls([0]), ["0"])
         XCTAssertEqual(urls([2_176_000]), ["2176000"])
         XCTAssertEqual(urls([]), [])

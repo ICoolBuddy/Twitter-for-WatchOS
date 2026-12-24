@@ -2,8 +2,8 @@ import Foundation
 import Combine
 import XKit
 
-/// Offline copies of posts: the post's JSON, its avatar, its photos and its
-/// video (the middle MP4 with X's best sound put in, see `SoundTrack`). Stored in Application Support (not Caches, which
+/// Offline copies of posts: the post's JSON, its avatar, its original photos and its
+/// video (X's highest-bitrate MP4 with its best sound put in, see `SoundTrack`). Stored in Application Support (not Caches, which
 /// the system may purge), so a saved post survives offline for good.
 ///
 /// The post is listed immediately with its text; attachments download afterwards
@@ -14,9 +14,9 @@ final class SavedStore: ObservableObject {
 
     /// One named constant each (the Watch shares its storage with everything else).
     private enum Limit {
-        /// A video bigger than this is saved in the smallest size, or not at all. Without the sound that
+        /// A video bigger than this is saved in the next lower size, or not at all. Without the sound that
         /// is put in afterwards (1 MB a minute).
-        static let videoBytes: Int64 = 25 * 1024 * 1024
+        static let videoBytes: Int64 = 1024 * 1024 * 1024
         /// Total budget for everything in `PerchSaved`.
         static let totalBytes: Int64 = 1024 * 1024 * 1024
         /// After these the video's own sound will do.
@@ -335,7 +335,7 @@ final class SavedStore: ObservableObject {
         for (index, media) in t.media.enumerated() {
             if Task.isCancelled { break }
             if media.type == .photo {
-                files.append(await get { try await fetch(media.fullURL, as: "img-\(tweet.id)-\(index).jpg") } ?? "")
+                files.append(await get { try await fetchPhoto(media, as: "img-\(tweet.id)-\(index).jpg") } ?? "")
             } else if index != firstVideo {
                 let name = await get { try await fetchVideo(media, as: "video-\(tweet.id)-\(index).mp4") }
                 files.append(name ?? "")
@@ -423,7 +423,21 @@ final class SavedStore: ObservableObject {
         ((try? FileManager.default.attributesOfItem(atPath: file.path))?[.size] as? NSNumber)?.int64Value ?? 0
     }
 
-    /// The middle size with X's best sound; a long video in the smallest size.
+    /// X's original photo; older media without it fall back to 2048 px, then 1200 px.
+    private func fetchPhoto(_ media: XMedia, as name: String) async throws -> String {
+        if FileManager.default.fileExists(atPath: directory.appendingPathComponent(name).path) { return name }
+        var last = SaveError.http(404)
+        for size in ["orig", "large", "medium"] {
+            do {
+                return try await fetch(media.imageURL(size: size), as: name)
+            } catch SaveError.http(let code) where [400, 403, 404, 410].contains(code) {
+                last = SaveError.http(code)
+            }
+        }
+        throw last
+    }
+
+    /// The highest-bitrate size with X's best sound; a lower size only when the highest will not fit.
     private func fetchVideo(_ media: XMedia, as name: String) async throws -> String {
         if FileManager.default.fileExists(atPath: directory.appendingPathComponent(name).path) { return name }
         var urls = media.mp4sToSave

@@ -106,13 +106,13 @@ public struct SavedPost: Codable, Identifiable, Hashable, Sendable {
         public let watchFile: String?
     }
 
-    /// A photo at 2048 px, a video or GIF as X's best MP4: the Watch keeps small ones.
+    /// A photo at X's original size (up to 4096 px), a video or GIF as X's highest-bitrate MP4.
     public func attachment(at index: Int) -> Attachment? {
         let media = tweet.displayed.media
         guard media.indices.contains(index) else { return nil }
         let item = media[index]
         if item.type == .photo {
-            return Attachment(kind: .photo, name: "x-\(id)-\(index).jpg", url: item.imageURL(size: "large"),
+            return Attachment(kind: .photo, name: "x-\(id)-\(index).jpg", url: item.originalURL,
                               watchFile: file(at: index))
         }
         let best = item.variants.filter { $0.contentType == "video/mp4" }

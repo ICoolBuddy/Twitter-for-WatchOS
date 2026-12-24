@@ -154,6 +154,8 @@ public struct XMedia: Codable, Hashable, Sendable, Identifiable {
     public var feedURL: URL { imageURL(size: "small") }
     /// Full-resolution image (1200 px).
     public var fullURL: URL { imageURL(size: "medium") }
+    /// X's original upload (up to 4096 px on its long side; its own cap).
+    public var originalURL: URL { imageURL(size: "orig") }
 
     /// Best MP4 at or below `maxBitrate`; otherwise the lowest-bitrate MP4; otherwise HLS.
     /// Animated GIFs have a single MP4 variant with bitrate 0 and are returned as-is.
@@ -169,12 +171,12 @@ public struct XMedia: Codable, Hashable, Sendable, Identifiable {
         return variants.first { $0.contentType == "application/x-mpegURL" }?.url
     }
 
-    /// What the Watch saves: X's middle size, and the smallest for a video that is too long for that.
+    /// What the Watch saves: X's highest-bitrate MP4 first, then the lower ones only as a
+    /// fallback when the highest will not fit.
     public var mp4sToSave: [URL] {
-        let all = variants.filter { $0.contentType == "video/mp4" }.sorted { ($0.bitrate ?? 0) < ($1.bitrate ?? 0) }
-        guard let smallest = all.first else { return [] }
-        let middle = all.last { ($0.bitrate ?? 0) <= 1_300_000 } ?? smallest
-        return middle.url == smallest.url ? [smallest.url] : [middle.url, smallest.url]
+        variants.filter { $0.contentType == "video/mp4" }
+            .sorted { ($0.bitrate ?? 0) > ($1.bitrate ?? 0) }
+            .map(\.url)
     }
 
     /// The streaming playlist, which has the best sound on its own (`SoundTrack`).

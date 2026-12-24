@@ -92,6 +92,7 @@ final class SavedCopiesTests: XCTestCase {
         let all = copies.toLoad(having: [], gone: [])
         XCTAssertEqual(all.map(\.name), ["x-1-avatar.jpg", "x-1-0.jpg", "x-1-1-poster.jpg", "x-1-1.mp4"])
         XCTAssertEqual(all.last?.url?.lastPathComponent, "10368000.mp4")
+        XCTAssertEqual(all.first { $0.name == "x-1-0.jpg" }?.url?.absoluteString.contains("name=orig"), true)
         XCTAssertEqual(copies.toAsk(having: [], gone: []), [])
         XCTAssertTrue(copies.files.isSuperset(of: all.map(\.name)))
         XCTAssertEqual(copies.toLoad(having: Set(all.map(\.name)), gone: []), [])
