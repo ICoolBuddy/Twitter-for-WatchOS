@@ -466,6 +466,17 @@ private struct MediaVideoPage: View {
 
             if let volume = volumeHUD { volumeOverlay(volume) }
 
+            #if DEBUG
+            // For the UI test SHOT13: where the video comes from, once it plays.
+            if !playback.loading {
+                Text(playback.isStored ? "stored" : "network")
+                    .font(.system(size: 6))
+                    .opacity(0.02)
+                    .allowsHitTesting(false)
+                    .accessibilityIdentifier("video.source")
+            }
+            #endif
+
             // The crown = the Watch's volume while a video plays (owner, 2026-11-18),
             // through WatchKit's system volume control (SwiftUI has none). Videos
             // only: a GIF is silent.

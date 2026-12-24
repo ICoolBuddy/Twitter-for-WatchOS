@@ -1,8 +1,8 @@
 import SwiftUI
 import XKit
 
-/// Likes / Bookmarks timelines (both live in the Menu). Infinite scroll, no
-/// disk cache: they are one tap away and change often.
+/// Likes / Bookmarks timelines (both live in the Menu). Infinite scroll. The stored list is
+/// on screen at once; X's first page then goes over it (owner, 2026-12-24).
 struct TimelineListView: View {
     enum Kind: String {
         case likes
@@ -22,6 +22,10 @@ struct TimelineListView: View {
     var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
+                // Stored posts stay readable with no connection; say how old they are.
+                if !list.isEmpty, let error = list.error, !list.isRefreshing {
+                    StaleListNote(error: error, updated: list.lastUpdated).padding(.bottom, 4)
+                }
                 PagedListStatus(list: list, emptyText: emptyText)
 
                 ForEach(visibleItems) { item in
@@ -37,14 +41,20 @@ struct TimelineListView: View {
             .padding(.horizontal, Metrics.horizontalPadding)
         }
         .appearsSoftly(list)
-        .pagedListChrome(list, onRefresh: { await list.refresh() },
+        .pagedListChrome(list, onRefresh: { await list.refresh(merge: true) },
                          profile: $profileTarget, media: $mediaTarget)
         .screenTitle(title)
         // crown-lab measurement hook (DEBUG only): `probe.likes` / `probe.bookmarks`.
         .crownProbe(kind.rawValue)
         .task(id: taskKey) {
             configure()
-            await list.loadIfNeeded()
+            if list.isEmpty, let scope {
+                let configuration = list.configuration
+                list.seed(await TimelineDiskCache.loadAsync(scope), savedAt: TimelineDiskCache.savedAt(scope),
+                          configuration: configuration)
+            }
+            guard !Task.isCancelled, !list.isFetching else { return }
+            if !list.hasLoadedFirstPage || (list.isEmpty && !list.reachedEnd) { await list.refresh(merge: true) }
         }
         .swipeBack()
     }
@@ -70,6 +80,10 @@ struct TimelineListView: View {
         "\(kind.rawValue)-\(app.isLoggedIn)-\(app.activeAccountId ?? "none")-\(app.viewer?.id ?? "")"
     }
 
+    private var scope: TimelineCacheScope? {
+        app.activeAccountId.map { .list(account: $0, name: kind.rawValue) }
+    }
+
     private func configure() {
         guard configuredKey != taskKey else { return }
         configuredKey = taskKey
@@ -89,6 +103,12 @@ struct TimelineListView: View {
                 let p = try await client.bookmarks(cursor: cursor)
                 return (p.items, p.bottomCursor, p.topCursor)
             }
+        }
+        list.followsFirstPage = true
+        let scope = self.scope
+        list.onFirstPage = { [weak list = self.list] _, _ in
+            guard let list, let scope else { return }
+            TimelineDiskCache.save(list.items, scope: scope)
         }
         list.keepPicturesReady()
         list.skip = { $0.isFiller }

@@ -1217,6 +1217,28 @@ final class CrownRoutingTests: XCTestCase {
         XCTFail("SHOT12 keeps its recording")
     }
 
+    /// SHOT13: a video opened a second time plays from the copy on the Watch, also after the
+    /// app was closed in between.
+    func test73_videoIsKept() {
+        guard Self.selected("SHOT13") else { return }
+        var sources: [String] = []
+        for relaunch in [true, false, true] {
+            if relaunch { launch(first: FixtureID.videoPost) }
+            guard openViewer(tile: "media.tile." + FixtureID.videoPost + ".0") else {
+                XCTFail("SHOT13: the video did not open"); return
+            }
+            let source = element("video.source")
+            let opened = Date()
+            guard source.waitForExistence(timeout: 40) else { XCTFail("SHOT13: the video never played"); return }
+            print("SHOT13 source=\(source.label) after \(Date().timeIntervalSince(opened))")
+            sources.append(source.label)
+            Thread.sleep(forTimeInterval: 8)
+            _ = closeViewer()
+            settle()
+        }
+        XCTAssertEqual(sources.dropFirst().filter { $0 == "stored" }.count, 2, "played from: \(sources)")
+    }
+
     /// SHOT8: the loading light, on Notifications (its title is the widest). The last line
     /// fails on purpose: Xcode keeps the screen recording of failed tests only.
     func test67_loadingShots() {

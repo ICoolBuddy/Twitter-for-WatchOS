@@ -55,6 +55,16 @@ final class VideoPlayback: ObservableObject {
     private var commandTokens: [(MPRemoteCommand, Any)] = []
     private var lastNowPlaying = Date.distantPast
     private var backgroundSession = false
+    /// It has sound, so watchOS shows it in Now Playing, with or without our title.
+    private var hasSound = false
+    /// Between asking for the audio session and its answer.
+    private var askingSession = false
+    private var joinAttempts = 0
+    private var lastJoin = Date.distantPast
+    private var titleTask: Task<Void, Never>?
+    /// Played from the copy on the Watch (`VideoStore`), not from the network.
+    private(set) var isStored = false
+    private var keepAsked = false
     /// Its number, so closing an old video never silences the one opened after it.
     private var sessionToken = 0
     /// The page is on screen. The audio session can take seconds to start (the route
@@ -72,7 +82,7 @@ final class VideoPlayback: ObservableObject {
             player.play()
             startTicker()
             // `stop()` dropped Now Playing when the page was left: restore it.
-            if backgroundSession {
+            if hasSound {
                 registerRemoteCommands()
                 updateNowPlaying(force: true)
             }
@@ -101,9 +111,15 @@ final class VideoPlayback: ObservableObject {
             failed = "Video unavailable"
             return
         }
+        hasSound = media.type == .video
+        joinAttempts = 0
+        lastJoin = .distantPast
+        keepAsked = false
         let level = Self.chosenLevel[media.id] ?? pickLevel()
         Self.chosenLevel[media.id] = level
-        player.replaceCurrentItem(with: AVPlayerItem(url: levels[level].url))
+        let stored = media.url.isFileURL ? nil : VideoStore.shared.file(for: media.id)
+        isStored = stored != nil
+        player.replaceCurrentItem(with: AVPlayerItem(url: stored ?? levels[level].url))
         player.volume = 1
         observeSystemVolume()
         isGIF = media.type == .gif
@@ -123,6 +139,18 @@ final class VideoPlayback: ObservableObject {
             return
         }
         let id = media.id
+        askForSession(id)
+        // Headphones can take many seconds to answer. The video used to stand there loaded to
+        // 100% until they did: after this long it plays without waiting.
+        Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 2_500_000_000)
+            guard let self, self.mediaId == id, self.askingSession, self.wantsPlayback else { return }
+            self.player.play()
+        }
+    }
+
+    private func askForSession(_ id: String) {
+        askingSession = true
         BackgroundAudio.activate { [weak self] background, token in
             guard let self, self.mediaId == id else {
                 // The viewer went away while the session was still activating (the
@@ -130,15 +158,42 @@ final class VideoPlayback: ObservableObject {
                 if background { BackgroundAudio.deactivate(token) }
                 return
             }
+            self.askingSession = false
             self.backgroundSession = background
             self.sessionToken = token
             // Left to itself the system pauses a video when its app leaves the screen, also
             // with a background audio session (owner, 2026-12-24).
             self.player.audiovisualBackgroundPlaybackPolicy = background ? .continuesIfPossible : .automatic
             guard self.wantsPlayback else { return }
-            self.player.play()
-            if background {
-                self.registerRemoteCommands()
+            if !self.endedFlag, !self.pausedByReader { self.player.play() }
+            self.registerRemoteCommands()
+            self.keepTitle()
+        }
+    }
+
+    /// Paused while a late session was being set up: that is the reader's, leave it.
+    private var pausedByReader: Bool { !loading && !isPlaying && !stalled && joinAttempts == 0 }
+
+    /// The route is only certain once sound is playing: headphones that connect a moment
+    /// later were taken for "none", and the video then stopped with the app and stood in
+    /// Now Playing without a title.
+    private func joinBackgroundIfPossible() {
+        guard hasSound, !backgroundSession, !askingSession, wantsPlayback, isPlaying, let mediaId,
+              joinAttempts < 3, Date().timeIntervalSince(lastJoin) > 3, BackgroundAudio.isPossible else { return }
+        joinAttempts += 1
+        lastJoin = Date()
+        askForSession(mediaId)
+    }
+
+    /// The system player writes its own Now Playing entry, without a title, when a video starts
+    /// and when it starts again; a moment later than we do. So ours is written again after it.
+    private func keepTitle() {
+        updateNowPlaying(force: true)
+        titleTask?.cancel()
+        titleTask = Task { [weak self] in
+            for pause in [300_000_000, 700_000_000, 1_500_000_000] as [UInt64] {
+                try? await Task.sleep(nanoseconds: pause)
+                guard !Task.isCancelled, let self, self.wantsPlayback else { return }
                 self.updateNowPlaying(force: true)
             }
         }
@@ -174,7 +229,8 @@ final class VideoPlayback: ObservableObject {
         player.pause()
         waitingSince = nil
         stalled = false
-        if backgroundSession { clearNowPlaying() }
+        titleTask?.cancel()
+        if hasSound { clearNowPlaying() }
     }
 
     /// A failure the reader can clear by tapping the message.
@@ -209,6 +265,8 @@ final class VideoPlayback: ObservableObject {
         retryTask = nil
         player.replaceCurrentItem(with: nil)
         mediaId = nil
+        askingSession = false
+        hasSound = false
         loading = true
         observers.forEach(NotificationCenter.default.removeObserver)
         observers.removeAll()
@@ -252,9 +310,10 @@ final class VideoPlayback: ObservableObject {
     }
 
     private func updateNowPlaying(force: Bool = false) {
-        guard backgroundSession else { return }
+        guard hasSound, wantsPlayback else { return }
         let now = Date()
-        guard force || now.timeIntervalSince(lastNowPlaying) > 4 else { return }
+        let lost = MPNowPlayingInfoCenter.default().nowPlayingInfo?[MPMediaItemPropertyTitle] == nil
+        guard force || lost || now.timeIntervalSince(lastNowPlaying) > 4 else { return }
         lastNowPlaying = now
         var info: [String: Any] = [
             MPMediaItemPropertyTitle: title ?? "Video",
@@ -312,7 +371,7 @@ final class VideoPlayback: ObservableObject {
                 if self.loops {
                     self.position = 0
                     self.replay()
-                    self.updateNowPlaying(force: true)
+                    self.keepTitle()
                 } else {
                     self.endedFlag = true
                 }
@@ -392,6 +451,13 @@ final class VideoPlayback: ObservableObject {
     private func tick() {
         guard let item = player.currentItem else { return }
         if item.status == .failed {
+            // The kept copy cannot be played: away with it, and stream as before.
+            if isStored, let mediaId {
+                isStored = false
+                VideoStore.shared.remove(mediaId)
+                reloadItem()
+                return
+            }
             let error = item.error as NSError?
             let network = error?.domain == NSURLErrorDomain
             if network, !retriedNetworkFailure, mediaId != nil, !levels.isEmpty {
@@ -437,6 +503,13 @@ final class VideoPlayback: ObservableObject {
         // sees the player's black frame.
         if loading, playing, now > 0.15 { loading = false }
 
+        if playing { joinBackgroundIfPossible() }
+        if !loading, !isStored, !keepAsked, let mediaId, length.isFinite, length > 0,
+           bufferedSeconds(item) >= length - 0.5, let level = Self.chosenLevel[mediaId], levels.indices.contains(level) {
+            keepAsked = true
+            VideoStore.shared.keep(mediaId, from: levels[level], seconds: length)
+        }
+
         // Out of data in the middle: without a word it looks frozen.
         if !loading, player.timeControlStatus == .waitingToPlayAtSpecifiedRate {
             let since = waitingSince ?? Date()
@@ -460,6 +533,13 @@ final class VideoPlayback: ObservableObject {
 /// its own route picker when none is connected).
 @MainActor
 enum BackgroundAudio {
+    /// Background video is on, and headphones are connected right now.
+    static var isPossible: Bool {
+        let bluetooth: Set<AVAudioSession.Port> = [.bluetoothA2DP, .bluetoothLE, .bluetoothHFP]
+        return UserDefaults.standard.bool(forKey: PerchSettings.backgroundVideo)
+            && AVAudioSession.sharedInstance().currentRoute.outputs.contains { bluetooth.contains($0.portType) }
+    }
+
     /// Calls `then(true)` once the long-form session is active, or `then(false)`
     /// when background playback is off or could not start (the reader closed
     /// the route picker, no Bluetooth output): the video then plays as before,
@@ -468,14 +548,9 @@ enum BackgroundAudio {
         let session = AVAudioSession.sharedInstance()
         newest += 1
         let token = newest
-        guard UserDefaults.standard.bool(forKey: PerchSettings.backgroundVideo) else {
-            then(false, token)
-            return
-        }
         // Long-form audio needs headphones: without them watchOS can ask where to play before
         // a ten-second clip starts. Then the Watch itself plays it, at once.
-        let bluetooth: Set<AVAudioSession.Port> = [.bluetoothA2DP, .bluetoothLE, .bluetoothHFP]
-        guard session.currentRoute.outputs.contains(where: { bluetooth.contains($0.portType) }) else {
+        guard isPossible else {
             then(false, token)
             return
         }

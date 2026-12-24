@@ -36,9 +36,9 @@ struct SwipeBack: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            // One or the other, never the sum: at the end of a swipe both are set for a moment,
-            // and twice the distance threw the page off the screen at once. The pop then ran
-            // over black (recorded with SHOT12, 2026-12-24).
+            // One or the other, never the sum: at the end of a swipe both are set for a moment.
+            // (The short black before the page below appears is not from here: a tap on the
+            // back button shows it too, 2026-12-24.)
             .offset(x: dragLive ? dragDX : offsetX)
             .simultaneousGesture(
                 DragGesture(minimumDistance: Self.recognised)

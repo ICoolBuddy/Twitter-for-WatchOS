@@ -106,6 +106,7 @@ A new run on the same branch cancels the one in progress. Runs in parallel need 
 
 ## Watch scenarios
 Each has a doc comment in `CrownRoutingTests.swift`. Pick the ones the change can touch.
+- SHOT13: a video opened again plays from `VideoStore` (Caches, 200 MB in all, 40 MB each, longest unused goes first)
 - Crown: S1 cold start, S2-S6 pager and menu button, S7-S11 lists and posts, S12 S14 S21 media, S15 S16 profile sheet, S17-S20 S22 S23 menu lists, SP1-SP3 keeping the place
 - Refresh: SR1 crown at the top, SR2 finger, SR3 a spin into the top must not refresh, S38 up and down
 - Back and taps: S24-S29, S31. Watch face taps: S32, S33. Feeds after a switch or return: S34-S37

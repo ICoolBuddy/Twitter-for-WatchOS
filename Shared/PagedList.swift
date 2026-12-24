@@ -72,6 +72,8 @@ final class PagedList<Item: Identifiable & Hashable>: ObservableObject {
     /// wait until the top is reached (`showWaiting`).
     var holdsNewer: (() -> Bool)?
     private var waiting: [Item] = []
+    /// Likes and bookmarks: X's first page decides the order and what is gone (`StoredList`).
+    var followsFirstPage = false
     /// How many rows the last refresh brought; nil when it failed or was cancelled.
     private(set) var lastAdded: Int?
 
@@ -182,14 +184,17 @@ final class PagedList<Item: Identifiable & Hashable>: ObservableObject {
             // that cursor: the fresh page's bottom cursor points just below the
             // *new* posts, so paging from it would only return posts that are
             // already on screen (and used to end the infinite scroll).
-            let keepCursor = merge && !items.isEmpty && cursor != nil
             // By time, and nothing in common with what is shown: there are posts in between.
             // They would only arrive below the old ones, so the list begins anew.
             let known = Set(items.map(\.id))
+            let startsAnew = followsFirstPage && !fresh.contains { known.contains($0.id) }
+            let keepCursor = merge && !items.isEmpty && cursor != nil && !startsAnew
             waiting = []
             lastAdded = fresh.filter { !known.contains($0.id) && alreadySeen?($0) != true }.count
             let hasGap = isChronological && cursor == nil && !fresh.isEmpty && !fresh.contains { known.contains($0.id) }
-            if merge, !items.isEmpty, !hasGap {
+            if merge, followsFirstPage {
+                items = StoredList.merge(items, with: fresh)
+            } else if merge, !items.isEmpty, !hasGap {
                 items = merged(items, with: fresh)
             } else {
                 items = fresh
@@ -467,14 +472,18 @@ enum DiskWriter {
 enum TimelineCacheScope: Hashable {
     case home(account: String, kind: HomeKind)
     case profile(account: String, userId: String)
+    /// Likes or bookmarks of the account itself.
+    case list(account: String, name: String)
 
     static let homePrefix = "perch-home-"
     static let profilePrefix = "perch-profile-"
+    static let listPrefix = "perch-list-"
 
     var fileName: String {
         switch self {
         case .home(let account, let kind): return "\(Self.homePrefix)\(account)-\(kind.rawValue).json"
         case .profile(let account, let userId): return "\(Self.profilePrefix)\(account)-\(userId).json"
+        case .list(let account, let name): return "\(Self.listPrefix)\(account)-\(name).json"
         }
     }
 }
@@ -523,7 +532,10 @@ enum TimelineDiskCache {
 
     /// Logout: every cached timeline (home timelines of every account, visited profiles).
     static func clearAll() {
-        remove { $0.hasPrefix(TimelineCacheScope.homePrefix) || $0.hasPrefix(TimelineCacheScope.profilePrefix) }
+        remove {
+            $0.hasPrefix(TimelineCacheScope.homePrefix) || $0.hasPrefix(TimelineCacheScope.profilePrefix)
+                || $0.hasPrefix(TimelineCacheScope.listPrefix)
+        }
     }
 
     /// An account was removed: its home timelines and the profiles it visited.
@@ -531,6 +543,7 @@ enum TimelineDiskCache {
         remove {
             $0.hasPrefix("\(TimelineCacheScope.homePrefix)\(account)-")
                 || $0.hasPrefix("\(TimelineCacheScope.profilePrefix)\(account)-")
+                || $0.hasPrefix("\(TimelineCacheScope.listPrefix)\(account)-")
         }
     }
 
