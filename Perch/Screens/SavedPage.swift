@@ -61,7 +61,11 @@ struct SavedPage: View {
         let tweet = post.tweet.displayed
         return VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .top, spacing: 8) {
-                if !Self.off.contains("header") {
+                if Self.off.contains("combine") {
+                    TweetHeader(tweet: tweet, localAvatar: store.url(post.avatarFile))
+                        .frame(minHeight: 44)
+                        .accessibilityElement(children: .combine)
+                } else if !Self.off.contains("header") {
                     TweetHeader(tweet: tweet, localAvatar: store.url(post.avatarFile))
                 }
                 if !Self.off.contains("menu") { Menu {
@@ -81,7 +85,11 @@ struct SavedPage: View {
                 }
             }
             if !tweet.text.isEmpty, !Self.off.contains("text") {
-                Text(tweet.text).fixedSize(horizontal: false, vertical: true)
+                if Self.off.contains("nofix") {
+                    Text(tweet.text)
+                } else {
+                    Text(tweet.text).fixedSize(horizontal: false, vertical: true)
+                }
             }
             if !Self.off.contains("media") { media(post) }
             if let quote = tweet.quotedTweet?.value, !Self.off.contains("quote") {
@@ -125,7 +133,9 @@ struct SavedPage: View {
                 .aspectRatio(ratio, contentMode: .fit)
                 .overlay { if let picture { RemoteImage(url: picture, maxPixel: 1200) } }
                 .overlay {
-                    if here == nil {
+                    if here == nil, Self.off.contains("nolabel") {
+                        EmptyView()
+                    } else if here == nil {
                         Text(file == nil ? "Not saved" : "Coming from your Watch")
                             .font(.footnote.weight(.semibold))
                             .foregroundStyle(.primary)
