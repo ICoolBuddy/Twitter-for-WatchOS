@@ -16,7 +16,7 @@ struct SavedView: View {
     }
 
     private func size(_ bytes: Int64) -> String {
-        ByteCountFormatter.string(fromByteCount: bytes, countStyle: .binary)      // the limit is 250 of these
+        ByteCountFormatter.string(fromByteCount: bytes, countStyle: .binary)      // the limit is 1024 of its MB
     }
 
     var body: some View {

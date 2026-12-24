@@ -3,7 +3,7 @@ import Combine
 import XKit
 
 /// Offline copies of posts: the post's JSON, its avatar, its photos and its
-/// video (lowest-bitrate MP4). Stored in Application Support (not Caches, which
+/// video (the middle MP4 with X's best sound put in, see `SoundTrack`). Stored in Application Support (not Caches, which
 /// the system may purge), so a saved post survives offline for good.
 ///
 /// The post is listed immediately with its text; attachments download afterwards
@@ -14,11 +14,13 @@ final class SavedStore: ObservableObject {
 
     /// One named constant each (the Watch shares its storage with everything else).
     private enum Limit {
-        /// A saved video bigger than this is skipped: a long clip at the lowest MP4
-        /// variant is easily 20–40 MB.
+        /// A video bigger than this is saved in the smallest size, or not at all. Without the sound that
+        /// is put in afterwards (1 MB a minute).
         static let videoBytes: Int64 = 25 * 1024 * 1024
         /// Total budget for everything in `PerchSaved`.
-        static let totalBytes: Int64 = 250 * 1024 * 1024
+        static let totalBytes: Int64 = 1024 * 1024 * 1024
+        /// After these the video's own sound will do.
+        static let soundAttempts = 3
         /// Download attempts before a missing attachment is given up on.
         static let attempts = 3
     }
@@ -36,7 +38,7 @@ final class SavedStore: ObservableObject {
             switch self {
             case .http(let code): return code == 404 || code == 403 ? "Media no longer available" : "Media unavailable (\(code))"
             case .tooBig: return "Video too large to save"
-            case .noRoom: return "Saved posts are full (250 MB). Remove some to save more."
+            case .noRoom: return "Saved posts are full (1 GB). Remove some to save more."
             case .watchFull: return "Your Watch is out of storage"
             }
         }
@@ -294,9 +296,9 @@ final class SavedStore: ObservableObject {
         /// Something is missing only for now.
         var hiccup = false
         var written: [String] = []
-        func get(_ url: URL, _ name: String, maxBytes: Int64? = nil) async -> String? {
+        func get(_ fetching: () async throws -> String) async -> String? {
             do {
-                let n = try await fetch(url, as: name, maxBytes: maxBytes)
+                let n = try await fetching()
                 written.append(n)
                 return n
             } catch SaveError.http(let code) where SavedPost.isPassing(status: code) {
@@ -314,7 +316,7 @@ final class SavedStore: ObservableObject {
         }
         // The feed's `_bigger` copy: the Saved rows show avatars at up to 88 px.
         if let avatar = t.author.avatarLargeURL ?? t.author.avatarURL,
-           let name = await get(avatar, "avatar-\(tweet.id).jpg") {
+           let name = await get({ try await fetch(avatar, as: "avatar-\(tweet.id).jpg") }) {
             working.avatarFile = name
         }
         /// Nice to have: never a reason to call the post incomplete.
@@ -332,18 +334,15 @@ final class SavedStore: ObservableObject {
         for (index, media) in t.media.enumerated() {
             if Task.isCancelled { break }
             if media.type == .photo {
-                files.append(await get(media.fullURL, "img-\(tweet.id)-\(index).jpg") ?? "")
+                files.append(await get { try await fetch(media.fullURL, as: "img-\(tweet.id)-\(index).jpg") } ?? "")
             } else if index != firstVideo {
-                let url = media.lowestBitrateMP4 ?? media.playbackURL(maxBitrate: 0)
-                var name: String?
-                if let url { name = await get(url, "video-\(tweet.id)-\(index).mp4", maxBytes: Limit.videoBytes) }
+                let name = await get { try await fetchVideo(media, as: "video-\(tweet.id)-\(index).mp4") }
                 files.append(name ?? "")
                 if name != nil { _ = await still(media.feedURL, SavedPost.poster(tweet.id, index)) }
             } else {
                 files.append("")
                 if working.videoFile == nil,
-                   let url = media.lowestBitrateMP4 ?? media.playbackURL(maxBitrate: 0),
-                   let name = await get(url, "video-\(tweet.id).mp4", maxBytes: Limit.videoBytes) {
+                   let name = await get({ try await fetchVideo(media, as: "video-\(tweet.id).mp4") }) {
                     working.videoFile = name
                 }
                 // A still for the row. Generating one from the file is not possible on
@@ -402,46 +401,165 @@ final class SavedStore: ObservableObject {
         return false
     }
 
-    private func fetch(_ url: URL, as name: String, maxBytes: Int64? = nil) async throws -> String {
+    private func fetch(_ url: URL, as name: String) async throws -> String {
         let destination = directory.appendingPathComponent(name)
         if FileManager.default.fileExists(atPath: destination.path) { return name }
-        // Ask the size before pulling a 200 MB clip over a Bluetooth-relayed link.
-        if let maxBytes {
-            var head = URLRequest(url: url)
-            head.httpMethod = "HEAD"
-            if let (_, resp) = try? await URLSession.shared.data(for: head),
-               let http = resp as? HTTPURLResponse,
-               let raw = http.value(forHTTPHeaderField: "Content-Length"),
-               let length = Int64(raw), length > maxBytes {
-                throw SaveError.tooBig
-            }
-        }
-        let (temporary, response) = try await pull(url, as: name)
+        let temporary = try await pull(url)
         defer { try? FileManager.default.removeItem(at: temporary) }
-        if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
-            throw SaveError.http(http.statusCode)
-        }
-        let size = ((try? FileManager.default.attributesOfItem(atPath: temporary.path))?[.size] as? NSNumber)?.int64Value ?? 0
-        if let maxBytes, size > maxBytes { throw SaveError.tooBig }
-        if size + (await usage()).total > Limit.totalBytes { throw SaveError.noRoom }
+        return try await keep(temporary, as: name)
+    }
+
+    private func keep(_ temporary: URL, as name: String) async throws -> String {
+        let destination = directory.appendingPathComponent(name)
+        if Self.size(of: temporary) + (await usage()).total > Limit.totalBytes { throw SaveError.noRoom }
         try Task.checkCancellation()
         try? FileManager.default.removeItem(at: destination)
         try FileManager.default.moveItem(at: temporary, to: destination)
         return name
     }
 
-    /// What an interrupted download had already received, by file name: a long video over
-    /// Bluetooth began again from zero each time the wrist went down.
-    private var partial: [String: Data] = [:]
+    private static func size(of file: URL) -> Int64 {
+        ((try? FileManager.default.attributesOfItem(atPath: file.path))?[.size] as? NSNumber)?.int64Value ?? 0
+    }
 
-    private func pull(_ url: URL, as name: String) async throws -> (URL, URLResponse) {
+    /// The middle size with X's best sound; a long video in the smallest size.
+    private func fetchVideo(_ media: XMedia, as name: String) async throws -> String {
+        if FileManager.default.fileExists(atPath: directory.appendingPathComponent(name).path) { return name }
+        var urls = media.mp4sToSave
+        if urls.isEmpty, let other = media.playbackURL(maxBitrate: 0) { urls = [other] }
+        guard !urls.isEmpty else { throw SaveError.http(404) }
+        for url in urls {
+            // Ask the size before pulling a 200 MB clip over a Bluetooth-relayed link.
+            if let length = await Self.length(of: url), length > Limit.videoBytes { continue }
+            // First, being the smaller part: when it breaks off, the video has not been loaded for nothing.
+            let sound = try await fetchSound(of: media, as: name)
+            let temporary = try await pull(url)
+            defer { try? FileManager.default.removeItem(at: temporary) }
+            if Self.size(of: temporary) > Limit.videoBytes { continue }
+            if let sound { try await Self.put(sound, into: temporary) }
+            let kept = try await keep(temporary, as: name)
+            forgetSound(name)
+            return kept
+        }
+        forgetSound(name)
+        throw SaveError.tooBig
+    }
+
+    nonisolated private static func length(of url: URL) async -> Int64? {
+        var head = URLRequest(url: url)
+        head.httpMethod = "HEAD"
+        guard let (_, response) = try? await URLSession.shared.data(for: head) else { return nil }
+        return (response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Content-Length").flatMap { Int64($0) }
+    }
+
+    nonisolated private static func put(_ sound: URL, into video: URL) async throws {
+        _ = try SoundTrack.put(sound, into: video)
+    }
+
+    /// The best sound of a video that is being saved: how far its parts are, by the video's file name.
+    private struct Sound {
+        let file: URL
+        let parts: [URL]
+        var done = 0
+    }
+    private var sounds: [String: Sound] = [:]
+    private var soundFailures: [String: Int] = [:]
+
+    private func forgetSound(_ name: String) {
+        soundFailures[name] = nil
+        if let sound = sounds.removeValue(forKey: name) { try? FileManager.default.removeItem(at: sound.file) }
+    }
+
+    /// X's best sound as one file, or nil when the video's own will do: a GIF, an older video without a
+    /// separate one, or one that keeps failing.
+    private func fetchSound(of media: XMedia, as name: String) async throws -> URL? {
+        guard media.type == .video, let stream = media.streamURL,
+              soundFailures[name, default: 0] < Limit.soundAttempts else { return nil }
         do {
-            if let received = partial.removeValue(forKey: name) {
-                return try await URLSession.shared.download(resumeFrom: received)
+            // The folder for temporary files may be emptied between two attempts.
+            if let known = sounds[name], !FileManager.default.fileExists(atPath: known.file.path) { sounds[name] = nil }
+            if sounds[name] == nil {
+                let master = try await Self.text(stream)
+                guard let list = SoundTrack.bestPlaylist(in: master, at: stream) else { return nil }
+                let playlist = try await Self.text(list)
+                guard let parts = SoundTrack.parts(in: playlist, at: list) else { return nil }
+                let file = FileManager.default.temporaryDirectory.appendingPathComponent("sound-" + name)
+                try Data().write(to: file)
+                sounds[name] = Sound(file: file, parts: parts)
             }
-            return try await URLSession.shared.download(from: url)
+            while let sound = sounds[name], sound.done < sound.parts.count {
+                try Task.checkCancellation()
+                let next = Array(sound.parts[sound.done..<min(sound.done + 6, sound.parts.count)])
+                try await Self.append(next, to: sound.file)
+                sounds[name]?.done += next.count
+            }
+            return sounds[name]?.file
+        } catch SaveError.http(let code) where !SavedPost.isPassing(status: code) {
+            return nil
         } catch {
-            if let received = (error as? URLError)?.downloadTaskResumeData { partial[name] = received }
+            let code = (error as? URLError)?.code
+            if !(error is CancellationError), code != .cancelled, code != .notConnectedToInternet {
+                soundFailures[name, default: 0] += 1
+            }
+            throw error
+        }
+    }
+
+    nonisolated private static func data(_ url: URL) async throws -> Data {
+        let (data, response) = try await URLSession.shared.data(from: url)
+        if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
+            throw SaveError.http(http.statusCode)
+        }
+        return data
+    }
+
+    nonisolated private static func text(_ url: URL) async throws -> String {
+        String(decoding: try await data(url), as: UTF8.self)
+    }
+
+    /// Loads the parts side by side and writes them in their order: all of them or none.
+    nonisolated private static func append(_ urls: [URL], to file: URL) async throws {
+        let parts = try await withThrowingTaskGroup(of: (Int, Data).self) { group in
+            for (index, url) in urls.enumerated() {
+                group.addTask {
+                    let part = try await data(url)
+                    return (index, part)
+                }
+            }
+            var parts = [Data](repeating: Data(), count: urls.count)
+            for try await (index, part) in group { parts[index] = part }
+            return parts
+        }
+        let out = try FileHandle(forWritingTo: file)
+        defer { try? out.close() }
+        let end = try out.seekToEnd()
+        do {
+            for part in parts { try out.write(contentsOf: part) }
+        } catch {
+            try? out.truncate(atOffset: end)
+            throw error
+        }
+    }
+
+    /// What an interrupted download had already received, by address: a long video over
+    /// Bluetooth began again from zero each time the wrist went down.
+    private var partial: [URL: Data] = [:]
+
+    private func pull(_ url: URL) async throws -> URL {
+        do {
+            let file: URL, response: URLResponse
+            if let received = partial.removeValue(forKey: url) {
+                (file, response) = try await URLSession.shared.download(resumeFrom: received)
+            } else {
+                (file, response) = try await URLSession.shared.download(from: url)
+            }
+            if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
+                try? FileManager.default.removeItem(at: file)
+                throw SaveError.http(http.statusCode)
+            }
+            return file
+        } catch {
+            if let received = (error as? URLError)?.downloadTaskResumeData { partial[url] = received }
             throw error
         }
     }

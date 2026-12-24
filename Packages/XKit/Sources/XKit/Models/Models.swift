@@ -169,7 +169,18 @@ public struct XMedia: Codable, Hashable, Sendable, Identifiable {
         return variants.first { $0.contentType == "application/x-mpegURL" }?.url
     }
 
-    /// The lowest bitrate MP4 variant, best suited to the Watch.
+    /// What the Watch saves: X's middle size, and the smallest for a video that is too long for that.
+    public var mp4sToSave: [URL] {
+        let all = variants.filter { $0.contentType == "video/mp4" }.sorted { ($0.bitrate ?? 0) < ($1.bitrate ?? 0) }
+        guard let smallest = all.first else { return [] }
+        let middle = all.last { ($0.bitrate ?? 0) <= 1_300_000 } ?? smallest
+        return middle.url == smallest.url ? [smallest.url] : [middle.url, smallest.url]
+    }
+
+    /// The streaming playlist, which has the best sound on its own (`SoundTrack`).
+    public var streamURL: URL? { variants.first { $0.contentType == "application/x-mpegURL" }?.url }
+
+    /// The lowest bitrate MP4 variant.
     public var lowestBitrateMP4: URL? {
         variants.filter { $0.contentType == "video/mp4" }
             .min { ($0.bitrate ?? .max) < ($1.bitrate ?? .max) }?.url

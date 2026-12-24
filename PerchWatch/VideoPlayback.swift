@@ -35,6 +35,9 @@ final class VideoPlayback: ObservableObject {
     private(set) var position: Double = 0
     private(set) var duration: Double = 0
     private(set) var isPlaying = false
+    /// Told to play, also while it still buffers: what the next press on the headphones changes. Not asked
+    /// of the player at that moment: the system player may have answered the same press already.
+    private var runs = false
 
     private var levels: [XVideoVariant] = []
     private var mediaId: String?
@@ -109,6 +112,7 @@ final class VideoPlayback: ObservableObject {
         wantsPlayback = true
         if mediaId == media.id {
             readerPaused = false
+            runs = true
             player.play()
             startTicker()
             // `stop()` dropped Now Playing when the page was left: restore it.
@@ -148,6 +152,7 @@ final class VideoPlayback: ObservableObject {
         lastJoin = .distantPast
         keepAsked = false
         readerPaused = false
+        runs = true
         interrupted = false
         stuckSince = nil
         VideoStore.shared.makeWay(for: media.id)
@@ -181,6 +186,9 @@ final class VideoPlayback: ObservableObject {
             return
         }
         log(isStored ? "open, stored" : "open")
+        // Now, not with the headphones' answer: that can come late or never.
+        registerRemoteCommands()
+        keepTitle()
         // Headphones can take many seconds to answer: `playIfStuck` does not wait for ever.
         askForSession()
     }
@@ -413,6 +421,7 @@ final class VideoPlayback: ObservableObject {
     func stop() {
         rememberPlace(now: true)
         wantsPlayback = false
+        runs = false
         ticker?.cancel()
         ticker = nil
         // A retry armed just before the swipe used to start this video again, with sound,
@@ -489,38 +498,84 @@ final class VideoPlayback: ObservableObject {
     private func registerRemoteCommands() {
         guard commandTokens.isEmpty else { return }
         let center = MPRemoteCommandCenter.shared()
-        func on(_ command: MPRemoteCommand, _ action: @escaping @MainActor (VideoPlayback) -> Void) {
+        func on(_ name: String, _ command: MPRemoteCommand, _ action: @escaping @MainActor (VideoPlayback) -> Void) {
             command.isEnabled = true
             let token = command.addTarget { [weak self] _ in
-                Task { @MainActor in
+                let press: @MainActor () -> Void = {
                     guard let self else { return }
+                    self.log("button \(name)")
                     action(self)
                     self.updateNowPlaying(force: true)
+                }
+                // At once: paused in the background the app may be put to sleep again right after this.
+                if Thread.isMainThread {
+                    MainActor.assumeIsolated(press)
+                } else {
+                    Task { @MainActor in press() }
                 }
                 return .success
             }
             commandTokens.append((command, token))
         }
-        on(center.playCommand) { $0.resume() }
-        on(center.pauseCommand) { $0.readerPaused = true; $0.player.pause() }
-        on(center.togglePlayPauseCommand) { $0.togglePlayPause() }
+        on("play", center.playCommand) { $0.resume() }
+        on("pause", center.pauseCommand) { $0.pauseByHand() }
+        on("play/pause", center.togglePlayPauseCommand) { $0.togglePlayPause() }
         center.skipForwardCommand.preferredIntervals = [15]
         center.skipBackwardCommand.preferredIntervals = [15]
-        on(center.skipForwardCommand) { _ = $0.scrub(bySeconds: 15) }
-        on(center.skipBackwardCommand) { _ = $0.scrub(bySeconds: -15) }
-        guard !clips.isEmpty else { return }
-        on(center.nextTrackCommand) { $0.step(1) }
-        on(center.previousTrackCommand) { $0.step(-1) }
+        on("+15", center.skipForwardCommand) { _ = $0.scrub(bySeconds: 15) }
+        on("-15", center.skipBackwardCommand) { _ = $0.scrub(bySeconds: -15) }
+        // Two and three presses on the headphones. A single video has no next one: 15 seconds.
+        on("next", center.nextTrackCommand) { $0.skip(1) }
+        on("previous", center.previousTrackCommand) { $0.skip(-1) }
+    }
+
+    private func skip(_ by: Int) {
+        if clips.isEmpty { scrub(bySeconds: Double(by) * 15) } else { step(by) }
+    }
+
+    private func pauseByHand() {
+        readerPaused = true
+        runs = false
+        checking?.cancel()
+        player.pause()
+        // The system player writes its own entry on a pause too, and the next press has to come here.
+        keepTitle()
+    }
+
+    private var checking: Task<Void, Never>?
+
+    /// Play was pressed: it has to play. The headphones may have gone back to the iPhone during the pause.
+    private func makeSureItPlays() {
+        checking?.cancel()
+        checking = Task { [weak self] in
+            for (turn, pause) in ([700_000_000, 2_500_000_000] as [UInt64]).enumerated() {
+                try? await Task.sleep(nanoseconds: pause)
+                guard !Task.isCancelled, let self, self.wantsPlayback, !self.readerPaused, !self.endedFlag,
+                      self.failed == nil, self.player.timeControlStatus == .paused else { return }
+                self.log("still paused")
+                if turn == 0, self.hasSound {
+                    if !self.askingSession { self.askForSession() }
+                } else {
+                    BackgroundAudio.playMeanwhile()
+                    self.player.play()
+                }
+            }
+        }
     }
 
     private func resume() {
         readerPaused = false
+        runs = true
+        defer { makeSureItPlays() }
         // A call or Siri ended the session: without a new one the sound stays off.
         if interrupted, hasSound {
             interrupted = false
             if endedFlag { replay() }
             askForSession()
-        } else if endedFlag { replay() } else { player.play() }
+        } else {
+            if endedFlag { replay() } else { player.play() }
+            if hasSound, BackgroundAudio.isWanted, !backgroundSession, !askingSession, refusals < 2 { askForSession() }
+        }
     }
 
     private func updateNowPlaying(force: Bool = false) {
@@ -545,9 +600,12 @@ final class VideoPlayback: ObservableObject {
             info[MPMediaItemPropertyArtist] = String(line.prefix(120))
         }
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info
+        MPNowPlayingInfoCenter.default().playbackState = player.timeControlStatus == .paused ? .paused : .playing
+        for (command, _) in commandTokens where !command.isEnabled { command.isEnabled = true }
     }
 
     private func clearNowPlaying() {
+        checking?.cancel()
         for (command, token) in commandTokens { command.removeTarget(token) }
         commandTokens.removeAll()
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
@@ -556,13 +614,7 @@ final class VideoPlayback: ObservableObject {
     // MARK: Controls
 
     func togglePlayPause() {
-        // Not only `.playing`: while it buffers a pause must hold too.
-        if player.timeControlStatus != .paused {
-            readerPaused = true
-            player.pause()
-        } else {
-            resume()
-        }
+        if runs { pauseByHand() } else { resume() }
         isPlaying = player.timeControlStatus == .playing || player.rate > 0
         // The ticker sees no change any more, so its part is done here.
         log(isPlaying ? "plays, by hand" : "paused, by hand")
@@ -571,6 +623,7 @@ final class VideoPlayback: ObservableObject {
     }
 
     func replay() {
+        runs = true
         endedFlag = false
         // Until the seek is done the player still tells the old time.
         position = 0
@@ -758,6 +811,8 @@ final class VideoPlayback: ObservableObject {
         if scrubTarget == nil, now.isFinite, abs(now - position) > 0.05 { position = now }
         rememberPlace()
         let playing = player.timeControlStatus == .playing
+        // While the headphones are asked the player waits, but it is going to play.
+        if !askingSession || playing { runs = player.timeControlStatus != .paused }
         // Replayed or scrubbed back with the system player's own controls: no
         // longer ended, so a later Play (Now Playing, Bluetooth) must not restart.
         if endedFlag, playing { endedFlag = false }
@@ -773,8 +828,9 @@ final class VideoPlayback: ObservableObject {
                 if again, !askingSession, !backgroundSession, refusals < 2 { askForSession() }
             } else {
                 noticePause()
+                if readerPaused { runs = false }
                 log("stopped")
-                updateNowPlaying(force: true)
+                keepTitle()
             }
         } else {
             updateNowPlaying()

@@ -64,8 +64,8 @@ struct PostDetailView: View {
                              })
                     .id("focal")
                 SaveStatus(id: focal.id)
-                if !focal.isTombstone {
-                    PostExtras(tweet: focal, isOwn: isOwn) { dismiss() }
+                if isOwn, !focal.isTombstone {
+                    DeletePost(tweet: focal) { dismiss() }
                 }
 
                 // With cached replies a failure is the footer's "message + Retry"; with
@@ -276,10 +276,9 @@ private struct SaveStatus: View {
     }
 }
 
-/// Under the opened post: send it to someone and, when it is one's own, take it down.
-private struct PostExtras: View {
+/// Under one's own opened post: take it down.
+private struct DeletePost: View {
     let tweet: XTweet
-    let isOwn: Bool
     let onDeleted: () -> Void
     @EnvironmentObject private var app: AppModel
     @State private var asks = false
@@ -288,23 +287,12 @@ private struct PostExtras: View {
 
     var body: some View {
         VStack(spacing: 2) {
-            HStack(spacing: 8) {
-                if let link = URL(string: "https://x.com/\(tweet.author.screenName)/status/\(tweet.id)") {
-                    ShareLink(item: link) {
-                        Label("Share", systemImage: "square.and.arrow.up").glassChip(selected: false)
-                    }
-                    .buttonStyle(.swipeSafe)
-                    .accessibilityIdentifier("post.share")
-                }
-                if isOwn {
-                    Button { asks = true } label: {
-                        Label(deleting ? "Deleting…" : "Delete", systemImage: "trash").glassChip(selected: false)
-                    }
-                    .buttonStyle(.swipeSafe)
-                    .disabled(deleting)
-                    .accessibilityIdentifier("post.delete")
-                }
+            Button { asks = true } label: {
+                Label(deleting ? "Deleting…" : "Delete", systemImage: "trash").glassChip(selected: false)
             }
+            .buttonStyle(.swipeSafe)
+            .disabled(deleting)
+            .accessibilityIdentifier("post.delete")
             if let problem {
                 Text(problem)
                     .font(.caption2)

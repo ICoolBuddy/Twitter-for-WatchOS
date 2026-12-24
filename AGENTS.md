@@ -111,7 +111,7 @@ A new run on the same branch cancels the one in progress. Runs in parallel need 
 ## Watch scenarios
 Each has a doc comment in `CrownRoutingTests.swift`. Pick the ones the change can touch.
 - SHOT13: a video opened again plays from `VideoStore` (Caches, 200 MB in all, 40 MB each, longest unused goes first)
-- S39 the reading place after entering with a photo open; SHOT17 the post page: a reply opens at itself, Share, Delete (`DeletedPosts` keeps it out of every list); SHOT18 the last searches (`-PerchFixtureSearches YES`), a pinned post
+- S39 the reading place after entering with a photo open; SHOT17 the post page: a reply opens at itself, Delete (`DeletedPosts` keeps it out of every list); SHOT18 the last searches (`-PerchFixtureSearches YES`), a pinned post
 - SHOT14 the playlists, going on after a relaunch; SHOT15 next, previous, pause with a hand double-tap; SHOT16 a file that is no video (`-PerchFixtureClips YES` saves three test clips of different
   shapes, `-PerchFixtureBroken YES` breaks the tall one, `-PerchPlaylistStep YES` presses next and previous)
 - Crown: S1 cold start, S2-S6 pager and menu button, S7-S11 lists and posts, S12 S14 S21 media, S15 S16 profile sheet, S17-S20 S22 S23 menu lists, SP1-SP3 keeping the place

@@ -1128,7 +1128,6 @@ final class CrownRoutingTests: XCTestCase {
         let delete = element("post.delete")
         for _ in 0..<8 where !(delete.exists && delete.frame.midY < 190) { nudge() }
         shot("172-own-post")
-        XCTAssertTrue(element("post.share").exists, "no Share")
         delete.tap(); settle()
         shot("173-asks")
         let sure = app.buttons.matching(NSPredicate(format: "label == 'Delete' AND identifier != 'post.delete'")).firstMatch
