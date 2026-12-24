@@ -1199,7 +1199,7 @@ final class CrownRoutingTests: XCTestCase {
     func test72_swipeBackSpeeds() {
         guard Self.selected("SHOT12") else { return }
         for variant in ["chevron", "current", "nosettle", "still", "animated", "nextturn"] {
-            app.terminate()
+            app?.terminate()
             launch(extra: ["-PerchSwipe", variant])
             _ = tap("chrome.menuToggle"); settle()
             for round in 0..<2 {
