@@ -70,33 +70,19 @@ final class PhoneScreensTests: PhoneUITestCase {
             app.terminate()
         }
     }
-    @MainActor func testDiagAuditOne() { diagAudit(["combine", "nofix", "nolabel"]) }
-    @MainActor func testDiagAuditTwo() { diagAudit(["combine,nofix", "combine,nolabel", "combine,nofix,nolabel"]) }
-    @MainActor func testDiagAuditLargest() { diagAudit(["combine", "combine,nofix"], largest: true) }
+    @MainActor func testDiagAuditOne() { diagAudit(["combine,only1", "combine,only2", "combine,only3", "combine,only4"]) }
+    @MainActor func testDiagAuditTwo() { diagAudit(["combine,noemoji", "combine,textcombine", "combine,only1,media", "combine,only2,media"]) }
 
-    /// DIAGNOSTIC: the viewer hides its buttons by itself; a tap on the photo brings them back, then X closes it.
+    /// DIAGNOSTIC: is any text really cut at the largest size? Scrolls through the page.
     @MainActor
-    func testDiagMore() {
-        let app = launch(open: "saved", watchLink: "upToDate")
-        let photo = button(app, any: ["Cherry tomatoes ripening on a sunny balcony"])
-        XCTAssertTrue(photo.waitForExistence(timeout: 15), "no photo")
-        photo.tap()
-        let viewer = app.descendants(matching: .any)["QLPreviewControllerView"]
-        let close = button(app, any: ["Done", "Close"])
-        XCTAssertTrue(viewer.waitForExistence(timeout: 10), "the photo did not open")
-        print("DIAG CLOSE hid its buttons without a touch: \(close.waitForNonExistence(timeout: 20))")
-        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
-        print("DIAG CLOSE buttons back after a tap: \(close.waitForExistence(timeout: 5))")
-        shot("diag3-buttons-back", settle: 0)
-        // The place of X, not the element: it may go away between looking and touching.
-        app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: 364, dy: 84)).tap()
-        print("DIAG CLOSE viewer gone after X: \(viewer.waitForNonExistence(timeout: 6))")
-        print("DIAG CLOSE page can be tapped: \(photo.isHittable)")
-        shot("diag3-after-x")
-        let more = button(app, any: ["More"])
-        if more.isHittable { more.tap() }
-        print("DIAG CLOSE menu opens: \(button(app, any: ["Open on X"]).waitForExistence(timeout: 5))")
-        shot("diag3-menu")
+    func testDiagLargest() {
+        let app = launch(open: "saved", textSize: "UICTContentSizeCategoryAccessibilityXXXL",
+                         watchLink: "upToDate", extra: ["-PerchSavedOff", "combine"])
+        XCTAssertTrue(waitForAnyText(app, ["first tomatoes"], timeout: 15), "no post")
+        for step in 0..<7 {
+            shot("diag4-largest-\(step)", settle: 1)
+            app.swipeUp(velocity: .slow)
+        }
     }
 
     @MainActor

@@ -44,6 +44,11 @@ struct SavedPage: View {
         }
     }
 
+    private var shown: [SavedPost] {
+        let only = (1...9).filter { Self.off.contains("only\($0)") }
+        return only.isEmpty ? store.posts : only.compactMap { $0 <= store.posts.count ? store.posts[$0 - 1] : nil }
+    }
+
     private var list: some View {
         List {
             if store.arriving > 0, !Self.off.contains("arriving") {
@@ -52,7 +57,7 @@ struct SavedPage: View {
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
             }
-            ForEach(store.posts) { post in row(post) }
+            ForEach(shown) { post in row(post) }
         }
         .listStyle(.plain)
     }
@@ -88,7 +93,12 @@ struct SavedPage: View {
                 if Self.off.contains("nofix") {
                     Text(tweet.text)
                 } else {
-                    Text(tweet.text).fixedSize(horizontal: false, vertical: true)
+                    let words = Self.off.contains("noemoji") ? String(tweet.text.unicodeScalars.filter(\.isASCII).map(Character.init)) : tweet.text
+                    if Self.off.contains("textcombine") {
+                        Text(words).fixedSize(horizontal: false, vertical: true).accessibilityElement(children: .combine)
+                    } else {
+                        Text(words).fixedSize(horizontal: false, vertical: true)
+                    }
                 }
             }
             if !Self.off.contains("media") { media(post) }
