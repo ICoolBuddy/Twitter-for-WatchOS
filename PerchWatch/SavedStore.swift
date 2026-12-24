@@ -40,9 +40,9 @@ final class SavedStore: ObservableObject {
     private enum Limit {
         /// A video bigger than this is saved in the next lower size, or not at all. Without the sound that
         /// is put in afterwards (1 MB a minute).
-        static let videoBytes: Int64 = 1024 * 1024 * 1024
-        /// Total budget for everything in `PerchSaved`.
-        static let totalBytes: Int64 = 1024 * 1024 * 1024
+        static let videoBytes: Int64 = 5 * 1024 * 1024 * 1024
+        /// Total budget for everything in `PerchSaved` (owner, 2026-12-24: 5 GB).
+        static let totalBytes: Int64 = 5 * 1024 * 1024 * 1024
         /// After these the video's own sound will do.
         static let soundAttempts = 3
         /// Download attempts before a missing attachment is given up on.
@@ -62,7 +62,7 @@ final class SavedStore: ObservableObject {
             switch self {
             case .http(let code): return code == 404 || code == 403 ? "Media no longer available" : "Media unavailable (\(code))"
             case .tooBig: return "Video too large to save"
-            case .noRoom: return "Saved posts are full (1 GB). Remove some to save more."
+            case .noRoom: return "Saved posts are full (5 GB). Remove some to save more."
             case .watchFull: return "Your Watch is out of storage"
             }
         }
