@@ -88,14 +88,15 @@ final class SavedCopyStore: ObservableObject {
         }
     }
 
-    /// Asks for the list when there is none yet, else for the files that never arrived.
+    /// Loads what is not here from X, and asks the Watch for the list when there is none yet,
+    /// else for the files X no longer has.
     func askForMissing() {
         #if DEBUG
         if isFixture { return }
         #endif
         if unread { load() }
         guard !unread else { return }
-        getSharper()
+        load(from: .shared)
         guard WCSession.isSupported() else { return }
         let session = WCSession.default
         guard session.activationState == .activated, session.isWatchAppInstalled else { return }
@@ -104,7 +105,7 @@ final class SavedCopyStore: ObservableObject {
             message = ["saved": "ask"]
         } else {
             // A message holds 64 KB; the rest is asked for the next time.
-            let names = Array(copies.missing(having: present).prefix(500))
+            let names = Array(copies.toAsk(having: present, gone: SavedDownloads.shared.gone).prefix(500))
             guard !names.isEmpty else { return }
             message = ["saved": "want", "names": names]
         }
@@ -124,37 +125,45 @@ final class SavedCopyStore: ObservableObject {
         guard !unread else { return }
         copies.remove(id, at: Date())
         if save() { deleteOrphans() }
-        getSharper()        // stops the download of a removed post
+        load(from: .shared)        // stops the downloads of a removed post
     }
 
-    // MARK: Sharper videos
+    // MARK: From X
 
-    /// The Watch keeps X's smallest file; on this screen that looks poor (owner, 2026-12-24).
-    private func getSharper() {
-        SharperVideos.shared.load(posts.flatMap(\.sharperVideos).filter { !present.contains($0.name) })
+    /// The iPhone loads everything itself: quicker than from the Watch, and sharper.
+    private func load(from downloads: SavedDownloads) {
+        downloads.load(copies.toLoad(having: present, gone: downloads.gone))
     }
 
-    func sharperArrived(_ file: URL, name: String) {
+    func downloaded(_ file: URL, name: String) {
         defer { try? FileManager.default.removeItem(at: file) }
-        guard posts.contains(where: { $0.sharperVideos.contains { $0.name == name } }) else { return }
+        guard copies.files.contains(name) else { return }
         var target = directory.appendingPathComponent(name)
         try? FileManager.default.removeItem(at: target)
         guard (try? FileManager.default.moveItem(at: file, to: target)) != nil else { return }
-        // Hundreds of megabytes that X still has: not for the iPhone's backup.
-        var values = URLResourceValues()
-        values.isExcludedFromBackup = true
-        try? target.setResourceValues(values)
+        if name.hasSuffix(".mp4") {
+            // Hundreds of megabytes: not for the iPhone's backup.
+            var values = URLResourceValues()
+            values.isExcludedFromBackup = true
+            try? target.setResourceValues(values)
+        }
         present.insert(name)
     }
 
-    /// The best file here of one attachment; nil: none yet.
-    func best(_ post: SavedPost, at index: Int) -> URL? {
-        url(post.sharperVideo(at: index)?.name) ?? url(post.file(at: index))
+    /// The best file here: the iPhone's own, else the Watch's. nil: none yet.
+    func url(_ attachment: SavedPost.Attachment?) -> URL? {
+        guard let attachment else { return nil }
+        return url(attachment.name) ?? url(attachment.watchFile)
+    }
+
+    /// False: neither X nor the Watch has it.
+    func canArrive(_ attachment: SavedPost.Attachment) -> Bool {
+        attachment.watchFile != nil || (attachment.url != nil && !SavedDownloads.shared.gone.contains(attachment.name))
     }
 
     /// Files no post here uses, except what is just arriving.
     private func deleteOrphans() {
-        let keep = copies.files.union(posts.flatMap { $0.sharperVideos.map(\.name) })
+        let keep = copies.files
         for name in present where !keep.contains(name) && name.contains("-") && !name.hasPrefix(Self.arrivalPrefix) {
             try? FileManager.default.removeItem(at: directory.appendingPathComponent(name))
             present.remove(name)
@@ -167,9 +176,10 @@ final class SavedCopyStore: ObservableObject {
         return directory.appendingPathComponent(name)
     }
 
-    /// Pictures and videos the Watch has that are not here yet.
-    var arriving: Int {
-        posts.reduce(0) { $0 + $1.files.subtracting(present).count }
+    /// Pictures and videos that are not here yet but can still come.
+    var arriving: [SavedPost.Attachment] {
+        posts.flatMap { post in post.tweet.displayed.media.indices.compactMap(post.attachment(at:)) }
+            .filter { url($0) == nil && canArrive($0) }
     }
 
     #if DEBUG

@@ -3,10 +3,10 @@ import SwiftUI
 import XKit
 
 /// The posts saved on the Watch, to read on a bigger screen. Everything is a file on this
-/// iPhone. Only the sharper copy of a video comes from X (`SharperVideos`).
+/// iPhone; `SavedDownloads` got it from X, or the Watch sent what X no longer has.
 struct SavedPage: View {
     @ObservedObject private var store = SavedCopyStore.shared
-    @ObservedObject private var sharper = SharperVideos.shared
+    @ObservedObject private var downloads = SavedDownloads.shared
     @Environment(\.openURL) private var openURL
     /// The picture or video open in the system's viewer, and the others of its post.
     @State private var opened: URL?
@@ -34,8 +34,8 @@ struct SavedPage: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
                 Text("Nothing here yet").font(.title2.weight(.bold))
-                Text("Save a post on your Watch and a copy appears here, with its pictures and video.")
-                Text("They come over by themselves while the two are near each other.").foregroundStyle(.secondary)
+                Text("Save a post on your Watch and it appears here, with its pictures and video.")
+                Text("It comes over by itself while the two are near each other.").foregroundStyle(.secondary)
             }
             .fixedSize(horizontal: false, vertical: true)
             .padding(Theme.margin)
@@ -43,20 +43,21 @@ struct SavedPage: View {
         }
     }
 
+    /// Under the title while something is on its way.
+    private var progress: String? {
+        let missing = store.arriving
+        if missing.isEmpty {
+            let sharper = downloads.loading.filter { $0.hasSuffix(".mp4") }.count
+            guard sharper > 0 else { return nil }
+            return (sharper == 1 ? "1 video is" : "\(sharper) videos are") + " loading in full quality over Wi-Fi."
+        }
+        return (missing.count == 1 ? "1 file is" : "\(missing.count) files are") + " still loading."
+            + (missing.contains { $0.kind == .video } ? " Videos need Wi-Fi." : "")
+    }
+
     private var list: some View {
         List {
-            if store.arriving > 0 {
-                Text(store.arriving == 1 ? "1 file is still coming from your Watch."
-                     : "\(store.arriving) files are still coming from your Watch.")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-            }
-            if !sharper.loading.isEmpty {
-                Text(sharper.loading.count == 1 ? "1 video is loading in full quality over Wi-Fi."
-                     : "\(sharper.loading.count) videos are loading in full quality over Wi-Fi.")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-            }
+            if let progress { Text(progress).font(.subheadline).foregroundStyle(.secondary) }
             ForEach(store.posts) { post in row(post) }
         }
         .listStyle(.plain)
@@ -67,7 +68,7 @@ struct SavedPage: View {
         return VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .top, spacing: 8) {
                 // One item for VoiceOver: name, badge, handle and time are too small one by one.
-                TweetHeader(tweet: tweet, localAvatar: store.url(post.avatarFile))
+                TweetHeader(tweet: tweet, localAvatar: store.url(post.avatarAttachment))
                     .frame(minHeight: 44)
                     .accessibilityElement(children: .combine)
                 Menu {
@@ -118,12 +119,13 @@ struct SavedPage: View {
     }
 
     private func tile(_ post: SavedPost, _ media: XMedia, _ index: Int, ratio: CGFloat) -> some View {
-        let file = post.file(at: index)
-        let here = store.best(post, at: index)
-        let picture = media.type == .photo ? here : store.url(post.poster(at: index))
+        let attachment = post.attachment(at: index)
+        let here = store.url(attachment)
+        let picture = media.type == .photo ? here : store.url(post.posterAttachment(at: index))
+        let waiting = attachment.map(store.canArrive) == true ? "Still loading" : "Not saved"
         return Button {
             guard let here else { return }
-            beside = post.tweet.displayed.media.indices.compactMap { store.best(post, at: $0) }
+            beside = post.tweet.displayed.media.indices.compactMap { store.url(post.attachment(at: $0)) }
             opened = here
         } label: {
             Color(.secondarySystemFill)
@@ -131,7 +133,7 @@ struct SavedPage: View {
                 .overlay { if let picture { RemoteImage(url: picture, maxPixel: 1200) } }
                 .overlay {
                     if here == nil {
-                        Text(file == nil ? "Not saved" : "Coming from your Watch")
+                        Text(waiting)
                             .font(.footnote.weight(.semibold))
                             .foregroundStyle(.primary)
                             .multilineTextAlignment(.center)
@@ -149,7 +151,7 @@ struct SavedPage: View {
         }
         .disabled(here == nil)
         .accessibilityLabel(Self.name(media))
-        .accessibilityValue(here != nil ? "" : (file == nil ? "Not saved" : "Coming from your Watch"))
+        .accessibilityValue(here != nil ? "" : waiting)
         .accessibilityIdentifier("saved-tile-\(post.id)-\(index)")
     }
 

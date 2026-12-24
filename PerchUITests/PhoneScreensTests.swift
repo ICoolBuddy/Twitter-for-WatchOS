@@ -26,7 +26,7 @@ final class PhoneScreensTests: PhoneUITestCase {
         // the whole page at the largest size show every line (2026-12-24, run 51530160282).
         let emoji = "Text of this element may be clipped at larger Dynamic Type sizes."
         checkAllAppearances(prefix: "15-saved", open: "saved", watchLink: "upToDate", falseAlarms: [emoji]) { app, label in
-            XCTAssertTrue(waitForAnyText(app, ["still coming from your Watch"], timeout: 15), "\(label): page missing")
+            XCTAssertTrue(waitForAnyText(app, ["still loading"], timeout: 15), "\(label): page missing")
             XCTAssertTrue(waitForAnyText(app, ["first tomatoes"], timeout: 5), "\(label): no post")
         }
     }

@@ -88,24 +88,51 @@ public struct SavedPost: Codable, Identifiable, Hashable, Sendable {
             .filter { tweet.displayed.media[$0].type != .photo }.map { Self.poster(id, $0) })
     }
 
-    // MARK: Sharper videos (iPhone only)
+    // MARK: The iPhone's own downloads
 
-    /// X's best file of a video, when that is better than what the Watch keeps (the smallest).
-    public struct SharperVideo: Hashable, Sendable {
+    /// One picture or video as the iPhone loads it from X, and the Watch's file of the same.
+    public struct Attachment: Hashable, Sendable {
+        public enum Kind: Sendable { case avatar, photo, video, gif, poster }
+        public let kind: Kind
+        /// Its file name on the iPhone; never one the Watch uses.
         public let name: String
-        public let url: URL
+        /// nil: X gave no file for it.
+        public let url: URL?
+        /// nil: the Watch has none (yet).
+        public let watchFile: String?
     }
 
-    public func sharperVideo(at index: Int) -> SharperVideo? {
+    /// A photo at 2048 px, a video or GIF as X's best MP4: the Watch keeps small ones.
+    public func attachment(at index: Int) -> Attachment? {
         let media = tweet.displayed.media
-        guard media.indices.contains(index), media[index].type == .video else { return nil }
-        let files = media[index].variants.filter { $0.contentType == "video/mp4" && $0.url.scheme == "https" }
-        guard let best = files.max(by: { ($0.bitrate ?? 0) < ($1.bitrate ?? 0) }),
-              best.url != media[index].lowestBitrateMP4 else { return nil }
-        return SharperVideo(name: "hd-\(id)-\(index).mp4", url: best.url)
+        guard media.indices.contains(index) else { return nil }
+        let item = media[index]
+        if item.type == .photo {
+            return Attachment(kind: .photo, name: "x-\(id)-\(index).jpg", url: item.imageURL(size: "large"),
+                              watchFile: file(at: index))
+        }
+        let best = item.variants.filter { $0.contentType == "video/mp4" }
+            .max { ($0.bitrate ?? 0) < ($1.bitrate ?? 0) }
+        return Attachment(kind: item.type == .gif ? .gif : .video, name: "x-\(id)-\(index).mp4", url: best?.url,
+                          watchFile: file(at: index))
     }
 
-    public var sharperVideos: [SharperVideo] {
-        tweet.displayed.media.indices.compactMap(sharperVideo(at:))
+    public func posterAttachment(at index: Int) -> Attachment? {
+        let media = tweet.displayed.media
+        guard media.indices.contains(index), media[index].type != .photo else { return nil }
+        return Attachment(kind: .poster, name: "x-\(id)-\(index)-poster.jpg", url: media[index].fullURL,
+                          watchFile: poster(at: index))
+    }
+
+    public var avatarAttachment: Attachment {
+        let author = tweet.displayed.author
+        return Attachment(kind: .avatar, name: "x-\(id)-avatar.jpg", url: author.avatarLargeURL ?? author.avatarURL,
+                          watchFile: Self.name(avatarFile))
+    }
+
+    public var attachments: [Attachment] {
+        [avatarAttachment] + tweet.displayed.media.indices.flatMap {
+            [posterAttachment(at: $0), attachment(at: $0)].compactMap { $0 }
+        }
     }
 }

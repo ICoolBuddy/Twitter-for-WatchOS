@@ -77,10 +77,26 @@ public struct SavedCopies: Codable, Sendable, Equatable {
     }
 
     /// Every file that belongs to a post here. Anything else in the folder can go.
-    public var files: Set<String> { posts.reduce(into: []) { $0.formUnion($1.possibleFiles) } }
+    public var files: Set<String> {
+        posts.reduce(into: []) { $0.formUnion($1.possibleFiles); $0.formUnion($1.attachments.map(\.name)) }
+    }
 
-    /// What to ask the Watch for, newest post first.
-    public func missing(having present: Set<String>) -> [String] {
-        posts.flatMap { $0.possibleFiles.subtracting(present).sorted() }
+    /// What the iPhone loads from X itself, newest post first (owner, 2026-12-24: faster than
+    /// from the Watch). A video also when the Watch's small copy is here.
+    /// `gone`: names of what X no longer has.
+    public func toLoad(having present: Set<String>, gone: Set<String>) -> [SavedPost.Attachment] {
+        posts.flatMap(\.attachments).filter { a in
+            guard a.url != nil, !present.contains(a.name), !gone.contains(a.name) else { return false }
+            return a.kind == .video || !(a.watchFile.map(present.contains) ?? false)
+        }
+    }
+
+    /// The Watch's files, for what X cannot give.
+    public func toAsk(having present: Set<String>, gone: Set<String>) -> [String] {
+        posts.flatMap(\.attachments).compactMap { a in
+            guard a.url == nil || gone.contains(a.name), !present.contains(a.name),
+                  let file = a.watchFile, !present.contains(file) else { return nil }
+            return file
+        }
     }
 }

@@ -20,12 +20,10 @@ final class SavedCopiesTests: XCTestCase {
         SavedIndex(posts: posts, removed: removed, sentAt: start + at)
     }
 
-    func testNewestFirstAndAsksForItsFiles() {
+    func testNewestFirst() {
         var copies = SavedCopies()
         copies.apply(index([post("1"), post("2", saved: 5, media: [.photo], files: ["img-2-0.jpg"])], at: 10))
         XCTAssertEqual(copies.posts.map(\.id), ["2", "1"])
-        XCTAssertEqual(copies.missing(having: ["avatar-2.jpg"]), ["img-2-0.jpg", "avatar-1.jpg"])
-        XCTAssertEqual(copies.missing(having: copies.files), [])
     }
 
     func testAnEmptyWatchRemovesNothing() {
@@ -77,22 +75,46 @@ final class SavedCopiesTests: XCTestCase {
         XCTAssertTrue(two.possibleFiles.contains("poster-1-1.jpg"))
     }
 
-    func testTheSharpestFileOfAVideo() {
-        func video(_ rates: [Int]) -> SavedPost {
-            var p = post("1", media: [.photo, .video], files: ["img-1-0.jpg", ""], video: "video-1.mp4")
-            p.tweet.media[1].variants = rates.map {
-                XVideoVariant(url: URL(string: "https://example.com/\($0).mp4")!, bitrate: $0, contentType: "video/mp4")
-            } + [XVideoVariant(url: URL(string: "https://example.com/a.m3u8")!, bitrate: nil, contentType: "application/x-mpegURL")]
-            return p
-        }
-        let sharp = video([832_000, 256_000, 10_368_000, 2_176_000]).sharperVideos
-        XCTAssertEqual(sharp.map(\.name), ["hd-1-1.mp4"])
-        XCTAssertEqual(sharp.map(\.url.lastPathComponent), ["10368000.mp4"])
-        // The Watch already has the only file there is.
-        XCTAssertEqual(video([256_000]).sharperVideos, [])
-        XCTAssertEqual(video([]).sharperVideos, [])
-        // Never asked of the Watch.
-        XCTAssertFalse(video([256_000, 832_000]).possibleFiles.contains("hd-1-1.mp4"))
+    /// A photo, and a video in these qualities.
+    private func withVideo(_ rates: [Int], files: [String] = ["img-1-0.jpg", ""], video: String? = "video-1.mp4") -> SavedPost {
+        var p = post("1", media: [.photo, .video], files: files, video: video)
+        p.tweet.media[1].variants = rates.map {
+            XVideoVariant(url: URL(string: "https://example.com/\($0).mp4")!, bitrate: $0, contentType: "video/mp4")
+        } + [XVideoVariant(url: URL(string: "https://example.com/a.m3u8")!, bitrate: nil, contentType: "application/x-mpegURL")]
+        p.tweet.author.avatarURL = URL(string: "https://example.com/me_normal.jpg")
+        return p
+    }
+
+    func testTheIPhoneLoadsItsOwnFiles() {
+        var copies = SavedCopies()
+        // Just saved: the Watch has nothing itself yet.
+        copies.apply(index([withVideo([832_000, 256_000, 10_368_000, 2_176_000], files: [], video: nil)], at: 10))
+        let all = copies.toLoad(having: [], gone: [])
+        XCTAssertEqual(all.map(\.name), ["x-1-avatar.jpg", "x-1-0.jpg", "x-1-1-poster.jpg", "x-1-1.mp4"])
+        XCTAssertEqual(all.last?.url?.lastPathComponent, "10368000.mp4")
+        XCTAssertEqual(copies.toAsk(having: [], gone: []), [])
+        XCTAssertTrue(copies.files.isSuperset(of: all.map(\.name)))
+        XCTAssertEqual(copies.toLoad(having: Set(all.map(\.name)), gone: []), [])
+    }
+
+    func testWhatCameFromTheWatchIsNotLoadedAgainExceptVideos() {
+        var copies = SavedCopies()
+        copies.apply(index([withVideo([256_000, 832_000])], at: 10))
+        let left = copies.toLoad(having: ["avatar-1.jpg", "img-1-0.jpg", "video-1.mp4"], gone: [])
+        XCTAssertEqual(left.map(\.name), ["x-1-1-poster.jpg", "x-1-1.mp4"])
+    }
+
+    func testTheWatchIsAskedOnlyForWhatXNoLongerHas() {
+        var copies = SavedCopies()
+        copies.apply(index([withVideo([256_000])], at: 10))
+        let gone: Set = ["x-1-0.jpg", "x-1-1.mp4"]
+        XCTAssertEqual(copies.toAsk(having: [], gone: gone), ["img-1-0.jpg", "video-1.mp4"])
+        XCTAssertEqual(copies.toAsk(having: ["img-1-0.jpg"], gone: gone), ["video-1.mp4"])
+        XCTAssertEqual(copies.toLoad(having: [], gone: gone).map(\.name), ["x-1-avatar.jpg", "x-1-1-poster.jpg"])
+        // X never gave a file for the video.
+        var other = SavedCopies()
+        other.apply(index([withVideo([])], at: 10))
+        XCTAssertEqual(other.toAsk(having: [], gone: []), ["video-1.mp4"])
     }
 
     func testAnUnreadablePostDoesNotCostTheOthers() throws {
