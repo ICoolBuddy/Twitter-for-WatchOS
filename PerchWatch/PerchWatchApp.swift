@@ -195,7 +195,8 @@ struct WatchRootView: View {
         // until the list stopped. This overlay is above the scroll view, so its tap
         // lands immediately (with a short guard against a double pop).
         .overlay(alignment: .topLeading) {
-            if app.canBrowse, !nav.path.isEmpty, presenter.target == nil {
+            // DIAGNOSTIC: "system" leaves the tap to watchOS' own chevron.
+            if app.canBrowse, !nav.path.isEmpty, presenter.target == nil, PopVariant.current != "system" {
                 BackCornerTap { nav.back() }
             }
         }
@@ -352,8 +353,18 @@ final class Navigator: ObservableObject {
     @Published var path: [Route] = []
 
     func back() {
-        if !path.isEmpty { path.removeLast() }
+        guard !path.isEmpty else { return }
+        switch PopVariant.current {
+        case "animated": withAnimation(.default) { _ = path.removeLast() }
+        case "assign": path = Array(path.dropLast())
+        case "later": DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { self.path.removeLast() }
+        default: path.removeLast()
+        }
     }
+}
+
+enum PopVariant {
+    static let current = UserDefaults.standard.string(forKey: "PerchPop") ?? "now"
 }
 
 /// "Your X session expired": asks the iPhone for fresh cookies (it already did once
