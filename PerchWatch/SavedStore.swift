@@ -247,8 +247,9 @@ final class SavedStore: ObservableObject {
         // Its download stops too: the link is shared with the feed.
         downloads.removeValue(forKey: id)?.task.cancel()
         saving.remove(id)
+        for url in post.tweet.displayed.media.flatMap(\.mp4sToSave) { partial[url] = nil }
+        for name in sounds.keys.filter({ $0.hasPrefix("video-" + id) }) { forgetSound(name) }
         for name in fileNames(post) {
-            partial[name] = nil
             try? FileManager.default.removeItem(at: directory.appendingPathComponent(name))
         }
         if items.isEmpty { loadedCount = 0 }
