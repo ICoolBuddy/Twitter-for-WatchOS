@@ -137,7 +137,9 @@ final class VideoPlayback: ObservableObject {
         Self.chosenLevel[media.id] = level
         let stored = media.url.isFileURL ? nil : VideoStore.shared.file(for: media.id)
         isStored = stored != nil
-        player.replaceCurrentItem(with: AVPlayerItem(url: stored ?? levels[level].url))
+        self.title = title
+        self.caption = caption
+        player.replaceCurrentItem(with: makeItem(stored ?? levels[level].url))
         player.volume = 1
         observeSystemVolume()
         isGIF = media.type == .gif
@@ -146,8 +148,6 @@ final class VideoPlayback: ObservableObject {
         // controls from popping up, and the sound session alive in the background.
         player.actionAtItemEnd = loops ? .none : .pause
         player.audiovisualBackgroundPlaybackPolicy = .automatic
-        self.title = title
-        self.caption = caption
         startTicker()
 
         // Videos with sound play like music: the long-form audio session keeps
@@ -311,7 +311,7 @@ final class VideoPlayback: ObservableObject {
         duration = 0
         position = 0
         scrubTarget = nil
-        player.replaceCurrentItem(with: AVPlayerItem(url: levels[level].url))
+        player.replaceCurrentItem(with: makeItem(levels[level].url))
         player.play()
         startTicker()
     }
@@ -372,22 +372,32 @@ final class VideoPlayback: ObservableObject {
         } else if endedFlag { replay() } else { player.play() }
     }
 
+    private var nameInfo: [String: Any] {
+        var info: [String: Any] = [MPMediaItemPropertyTitle: title ?? "Video"]
+        if let caption, !caption.isEmpty {
+            let line = caption.split(whereSeparator: { $0.isNewline }).joined(separator: " ")
+            info[MPMediaItemPropertyArtist] = String(line.prefix(120))
+        }
+        return info
+    }
+
+    /// The title is on the item too, for the entry the system player writes by itself.
+    private func makeItem(_ url: URL) -> AVPlayerItem {
+        let item = AVPlayerItem(url: url)
+        if hasSound { item.nowPlayingInfo = nameInfo }
+        return item
+    }
+
     private func updateNowPlaying(force: Bool = false) {
         guard hasSound, wantsPlayback else { return }
         let now = Date()
         let lost = MPNowPlayingInfoCenter.default().nowPlayingInfo?[MPMediaItemPropertyTitle] == nil
         guard force || lost || now.timeIntervalSince(lastNowPlaying) > 4 else { return }
         lastNowPlaying = now
-        var info: [String: Any] = [
-            MPMediaItemPropertyTitle: title ?? "Video",
-            MPNowPlayingInfoPropertyElapsedPlaybackTime: position,
-            MPNowPlayingInfoPropertyPlaybackRate: player.rate > 0 ? 1.0 : 0.0,
-        ]
+        var info = nameInfo
+        info[MPNowPlayingInfoPropertyElapsedPlaybackTime] = position
+        info[MPNowPlayingInfoPropertyPlaybackRate] = player.rate > 0 ? 1.0 : 0.0
         if duration > 0 { info[MPMediaItemPropertyPlaybackDuration] = duration }
-        if let caption, !caption.isEmpty {
-            let line = caption.split(whereSeparator: { $0.isNewline }).joined(separator: " ")
-            info[MPMediaItemPropertyArtist] = String(line.prefix(120))
-        }
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info
     }
 
