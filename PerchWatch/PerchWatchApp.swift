@@ -159,7 +159,7 @@ struct WatchRootView: View {
                         // The system chevron stays visible; `BackCornerTap` (below) is
                         // the 56×56 touch-down target on top of it, so the control still
                         // works while the list is decelerating.
-                        RouteView(route: route, pop: { nav.back() })
+                        RouteView(route: route, nav: nav)
                     }
                 }
                 .holdsStill(under: presenter.target)
@@ -345,15 +345,42 @@ final class LaunchTarget: ObservableObject {
     }
 }
 
-/// The pushed-screen stack. `back()` is one state mutation, so a pop cannot
-/// race the system's own pop (the two used to leave a black frame).
+/// The pushed-screen stack. `back()` asks watchOS for its own way back (the top page's
+/// `dismiss`): the page slides away with the one below behind it. Taking the route out of the
+/// path instead makes the page vanish at once and the one below fade in over black (filmed
+/// with SHOT12, 2026-12-24).
 @MainActor
 final class Navigator: ObservableObject {
-    @Published var path: [Route] = []
+    @Published var path: [Route] = [] {
+        didSet { leaving = nil }
+    }
+    /// The pushed pages on screen, the top one last (`RouteView`).
+    private var pages: [(id: UUID, close: () -> Void)] = []
+    /// A way back that has begun: a second one meanwhile would hit the page below.
+    private var leaving: UUID?
 
     func back() {
-        if !path.isEmpty { path.removeLast() }
+        guard !path.isEmpty, leaving == nil else { return }
+        guard let top = pages.last else { path.removeLast(); return }
+        let this = UUID()
+        leaving = this
+        top.close()
+        // Never stuck on a page: if watchOS did not take it away, the path does. Well after
+        // the animation, or a slow one would cost two pages.
+        Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 1_500_000_000)
+            guard let self, self.leaving == this else { return }
+            self.leaving = nil
+            if !self.path.isEmpty { self.path.removeLast() }
+        }
     }
+
+    func appeared(_ id: UUID, close: @escaping () -> Void) {
+        pages.removeAll { $0.id == id }
+        pages.append((id, close))
+    }
+
+    func disappeared(_ id: UUID) { pages.removeAll { $0.id == id } }
 }
 
 /// "Your X session expired": asks the iPhone for fresh cookies (it already did once
@@ -763,13 +790,17 @@ struct RootPager: View {
 /// a placeholder.
 struct RouteView: View {
     let route: Route
-    /// Pops one screen by state (no `dismiss()` round trip).
-    var pop: (() -> Void)? = nil
+    /// The stack it was pushed on.
+    var nav: Navigator? = nil
     @EnvironmentObject private var app: AppModel
+    @Environment(\.dismiss) private var dismiss
+    @State private var id = UUID()
 
     var body: some View {
         screen
-            .environment(\.popScreen, pop)
+            .environment(\.popScreen, nav.map { nav in { nav.back() } })
+            .onAppear { nav?.appeared(id) { dismiss() } }
+            .onDisappear { nav?.disappeared(id) }
     }
 
     @ViewBuilder

@@ -20,9 +20,8 @@ import SwiftUI
 private struct PopScreenKey: EnvironmentKey { static let defaultValue: (() -> Void)? = nil }
 
 extension EnvironmentValues {
-    /// Set by `RouteView`. `SwipeBack` prefers it over `dismiss()`, so a popped
-    /// screen is a state change (`path.removeLast()`) instead of an environment
-    /// command that can race the system's own pop. Sheets have none and dismiss
+    /// Set by `RouteView`: one way back for the button, the swipe and "Remove"
+    /// (`Navigator.back`), so two of them cannot race. Sheets have none and dismiss
     /// normally.
     var popScreen: (() -> Void)? {
         get { self[PopScreenKey.self] }

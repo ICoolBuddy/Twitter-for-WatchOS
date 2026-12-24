@@ -21,7 +21,7 @@ import SwiftUI
 ///   not happen, so it can never stay shifted with black beside it.
 struct SwipeBack: ViewModifier {
     @Environment(\.dismiss) private var dismiss
-    /// Set by `RouteView` on pushed screens: pops by state. Sheets have none and
+    /// Set by `RouteView` on pushed screens (`Navigator.back`). Sheets have none and
     /// fall back to `dismiss()`.
     @Environment(\.popScreen) private var popScreen
     var enabled = true
@@ -39,8 +39,6 @@ struct SwipeBack: ViewModifier {
     func body(content: Content) -> some View {
         content
             // One or the other, never the sum: at the end of a swipe both are set for a moment.
-            // (The short black before the page below appears is not from here: a tap on the
-            // back button shows it too, 2026-12-24.)
             .offset(x: dragLive ? dragDX : offsetX)
             .simultaneousGesture(
                 DragGesture(minimumDistance: Self.recognised)
@@ -65,15 +63,15 @@ struct SwipeBack: ViewModifier {
                         if popping {
                             return
                         } else if go {
-                            // A pushed screen pops by state: one mutation, so it cannot
-                            // race the system's own pop. The pop animates the screen
+                            // `Navigator.back` lets one way back through at a time.
+                            // watchOS animates the screen
                             // away from where the finger left it; snapping back to rest
                             // first read as a bounce.
                             offsetX = Self.shift(dx)
                             popping = true
                             // If the pop did not go through, never leave the screen
                             // shifted with black beside it.
-                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
                                 popping = false
                                 settle()
                             }

@@ -25,7 +25,7 @@ struct ProfileSheet: View {
     @EnvironmentObject private var app: AppModel
     @Environment(\.dismiss) private var dismiss
     @ObservedObject private var presenter = MediaPresenter.shared
-    @State private var path: [Route] = []
+    @StateObject private var nav = Navigator()
     /// The sheet covers the app's own rim, so it has one of its own, above its stack.
     @StateObject private var glow = LoadingGlow()
     /// Nothing can be drawn above a system sheet while it slides up, so the rim waits for
@@ -34,7 +34,7 @@ struct ProfileSheet: View {
 
     var body: some View {
         ZStack {
-            NavigationStack(path: $path) {
+            NavigationStack(path: $nav.path) {
                 ProfileContent(target: target)
                     .screenTitle("Profile")
                     // Swiping right on the profile itself closes the sheet. This sits
@@ -49,7 +49,7 @@ struct ProfileSheet: View {
                         // Same rule as the root stack: the system chevron is visible and
                         // the pop therefore uses watchOS' own transition instead of
                         // replacing the leading item mid-animation.
-                        RouteView(route: route, pop: { if !path.isEmpty { path.removeLast() } })
+                        RouteView(route: route, nav: nav)
                     }
                     .toolbar {
                         ToolbarItem(placement: .cancellationAction) {
@@ -73,7 +73,7 @@ struct ProfileSheet: View {
             .overlay(alignment: .topLeading) {
                 if presenter.target == nil {
                     BackCornerTap {
-                        if path.isEmpty { dismiss() } else { path.removeLast() }
+                        if nav.path.isEmpty { dismiss() } else { nav.back() }
                     }
                 }
             }
@@ -85,7 +85,7 @@ struct ProfileSheet: View {
         .environment(\.loadingGlow, glow)
         .onReceive(app.posts.notices) { glow.status.say($0) }
         // Like the root's stack: a post opened as one account is not left open as another.
-        .onChange(of: app.activeAccountId) { _, _ in path = [] }
+        .onChange(of: app.activeAccountId) { _, _ in nav.path = [] }
         .task {
             try? await Task.sleep(for: .milliseconds(450))
             withAnimation(.easeOut(duration: 0.25)) { settled = true }
@@ -95,7 +95,7 @@ struct ProfileSheet: View {
     }
 
     private func pushProfile(_ profile: ProfileTarget) {
-        if let route = profile.route { path.append(route) }
+        if let route = profile.route { nav.path.append(route) }
     }
 }
 
