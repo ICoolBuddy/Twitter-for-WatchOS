@@ -7,6 +7,10 @@ on:
     branches: ["release-1.0", "ios/**"]
     paths-ignore: ["docs/**", "**/*.md"]
   workflow_dispatch:
+    inputs:
+      only:
+        description: "Tests of PhoneScreensTests to run, e.g. testSavedPage,testHelpPage (empty = everything)"
+        default: ""
 
 permissions:
   contents: read
@@ -21,7 +25,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: [PhoneScreensTests, PhoneStatesTests]
+        suite: ${{ fromJSON(inputs.only && '["PhoneScreensTests"]' || '["PhoneScreensTests","PhoneStatesTests"]') }}
     timeout-minutes: 60
     env:
       XCODE_APP: /Applications/Xcode_26.6.app
@@ -64,11 +68,15 @@ jobs:
           grep -E 'Perch/.*warning: ' build/build.log | sort -u | head -40 || true
       - name: UI tests
         id: tests
+        env:
+          ONLY: ${{ inputs.only }}
         run: |
           set +e
+          PICK=(); for t in ${ONLY//,/ }; do PICK+=("-only-testing:PerchUITests/${{ matrix.suite }}/$t"); done
+          [ ${#PICK[@]} -gt 0 ] || PICK=("-only-testing:PerchUITests/${{ matrix.suite }}")
           xcodebuild test-without-building -project Perch.xcodeproj -scheme PerchPhoneUI -configuration Debug \
             -destination "platform=iOS Simulator,id=${{ steps.sim.outputs.udid }}" \
-            -only-testing:PerchUITests/${{ matrix.suite }} \
+            "${PICK[@]}" \
             -derivedDataPath build/dd -resultBundlePath build/result.xcresult > build/test.log 2>&1
           S=$?
           grep -E "Test Case .*(passed|failed)|error: |Executed" build/test.log | tail -60

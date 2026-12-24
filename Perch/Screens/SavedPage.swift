@@ -69,7 +69,7 @@ struct SavedPage: View {
                 } label: {
                     Image(systemName: "ellipsis")
                         .foregroundStyle(.secondary)
-                        .frame(width: 48, height: 48)
+                        .frame(width: 44, height: 44)
                         .contentShape(Rectangle())
                 }
                 .accessibilityLabel("More")

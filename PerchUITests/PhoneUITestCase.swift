@@ -92,7 +92,7 @@ class PhoneUITestCase: XCTestCase {
                 if let e = issue.element {
                     print("AUDIT \(label) | \(issue.compactDescription) | \(e.label) | \(e.identifier) | \(e.elementType.rawValue) \(e.frame)")
                 } else {
-                    print("AUDIT \(label) | \(issue.compactDescription) | no element")
+                    print("AUDIT \(label) | \(issue.compactDescription) | no element | \(issue.detailedDescription)")
                 }
                 // Printed above; these two are the system's own list rows and grey.
                 return ["Contrast nearly passed", "Dynamic Type font sizes are partially unsupported"]
