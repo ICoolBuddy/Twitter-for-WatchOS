@@ -2,6 +2,30 @@ import Foundation
 import Combine
 import XKit
 
+/// How far one saved post's download has got, for the status on the post page.
+struct DownloadProgress: Equatable {
+    enum Stage: Equatable { case preparing, downloading, finishing, paused }
+    var stage: Stage
+    var what: String = ""
+    var done: Int64 = 0
+    var total: Int64? = nil
+
+    /// nil when X gave no length: the bar moves without a fraction.
+    var fraction: Double? {
+        guard let total, total > 0 else { return nil }
+        return min(1, max(0, Double(done) / Double(total)))
+    }
+    var left: Int64? { total.map { max(0, $0 - done) } }
+    var title: String {
+        switch stage {
+        case .preparing: return what.isEmpty ? "Preparing download" : "Checking \(what)"
+        case .downloading: return what.isEmpty ? "Downloading" : "Downloading \(what)"
+        case .finishing: return "Finishing download"
+        case .paused: return "Download paused"
+        }
+    }
+}
+
 /// Offline copies of posts: the post's JSON, its avatar, its original photos and its
 /// video (X's highest-bitrate MP4 with its best sound put in, see `SoundTrack`). Stored in Application Support (not Caches, which
 /// the system may purge), so a saved post survives offline for good.
@@ -53,6 +77,12 @@ final class SavedStore: ObservableObject {
     private var byID: [String: SavedPost] = [:]
     /// Ids whose attachments are still downloading.
     @Published private(set) var saving: Set<String> = []
+    /// How far each post's download has got, for the post pages.
+    @Published private(set) var progress: [String: DownloadProgress] = [:]
+    private func setProgress(_ id: String, stage: DownloadProgress.Stage, what: String = "",
+                             done: Int64 = 0, total: Int64? = nil) {
+        progress[id] = DownloadProgress(stage: stage, what: what, done: done, total: total)
+    }
     /// How many entries the index had when it was loaded. An empty in-memory list after
     /// a failed/corrupt load must never be written over a non-empty file.
     private var loadedCount = 0
@@ -247,6 +277,7 @@ final class SavedStore: ObservableObject {
         // Its download stops too: the link is shared with the feed.
         downloads.removeValue(forKey: id)?.task.cancel()
         saving.remove(id)
+        progress[id] = nil
         for url in post.tweet.displayed.media.flatMap(\.mp4sToSave) { partial[url] = nil }
         for name in sounds.keys.filter({ $0.hasPrefix("video-" + id) }) { forgetSound(name) }
         for name in fileNames(post) where name.hasPrefix("video-") {
@@ -279,12 +310,20 @@ final class SavedStore: ObservableObject {
         if let running = downloads[post.id] { return running.task }
         lastRun += 1
         let run = lastRun
+        setProgress(post.id, stage: .preparing)
         saving.insert(post.id)
         let task = Task {
             await downloadNow(post)
             guard downloads[post.id]?.run == run else { return }
             downloads[post.id] = nil
             saving.remove(post.id)
+            if let now = byID[post.id], !isIncomplete(now) {
+                progress[post.id] = nil
+            } else if let p = progress[post.id], p.done > 0 || p.total != nil {
+                progress[post.id] = DownloadProgress(stage: .paused, what: p.what, done: p.done, total: p.total)
+            } else {
+                progress[post.id] = nil
+            }
         }
         downloads[post.id] = (run, task)
         return task
@@ -319,9 +358,11 @@ final class SavedStore: ObservableObject {
             }
         }
         // The feed's `_bigger` copy: the Saved rows show avatars at up to 88 px.
-        if let avatar = t.author.avatarLargeURL ?? t.author.avatarURL,
-           let name = await get({ try await fetch(avatar, as: "avatar-\(tweet.id).jpg") }) {
-            working.avatarFile = name
+        if let avatar = t.author.avatarLargeURL ?? t.author.avatarURL {
+            setProgress(tweet.id, stage: .downloading, what: "avatar")
+            if let name = await get({ try await fetch(avatar, as: "avatar-\(tweet.id).jpg") }) {
+                working.avatarFile = name
+            }
         }
         /// Nice to have: never a reason to call the post incomplete.
         func still(_ url: URL, _ name: String) async -> String? {
@@ -338,21 +379,26 @@ final class SavedStore: ObservableObject {
         for (index, media) in t.media.enumerated() {
             if Task.isCancelled { break }
             if media.type == .photo {
+                setProgress(tweet.id, stage: .downloading, what: "photo")
                 files.append(await get { try await fetchPhoto(media, as: "img-\(tweet.id)-\(index).jpg") } ?? "")
             } else if index != firstVideo {
-                let name = await get { try await fetchVideo(media, as: "video-\(tweet.id)-\(index).mp4") }
+                let name = await get { try await fetchVideo(media, as: "video-\(tweet.id)-\(index).mp4", post: tweet.id) }
                 files.append(name ?? "")
-                if name != nil { _ = await still(media.feedURL, SavedPost.poster(tweet.id, index)) }
+                if name != nil {
+                    setProgress(tweet.id, stage: .finishing)
+                    _ = await still(media.feedURL, SavedPost.poster(tweet.id, index))
+                }
             } else {
                 files.append("")
                 if working.videoFile == nil,
-                   let name = await get({ try await fetchVideo(media, as: "video-\(tweet.id).mp4") }) {
+                   let name = await get({ try await fetchVideo(media, as: "video-\(tweet.id).mp4", post: tweet.id) }) {
                     working.videoFile = name
                 }
                 // A still for the row. Generating one from the file is not possible on
                 // watchOS (AVAssetImageGenerator is unavailable), so save X's own
                 // thumbnail JPEG: it is the same image the feed shows.
-                if working.posterFile == nil {
+                if working.posterFile == nil, working.videoFile != nil {
+                    setProgress(tweet.id, stage: .finishing)
                     working.posterFile = await still(media.feedURL, "poster-\(tweet.id).jpg")
                 }
             }
@@ -444,13 +490,15 @@ final class SavedStore: ObservableObject {
     /// stereo, the streaming playlist's best too), so only a smaller fallback needs the
     /// playlist's sound put in. Downloads go in 1 MB ranges into a file kept between tries:
     /// a dropped link or a wrist-down resumes instead of pulling tens of megabytes again.
-    private func fetchVideo(_ media: XMedia, as name: String) async throws -> String {
+    private func fetchVideo(_ media: XMedia, as name: String, post: String) async throws -> String {
         if FileManager.default.fileExists(atPath: directory.appendingPathComponent(name).path) { return name }
         var urls = media.mp4sToSave
         if urls.isEmpty, let other = media.playbackURL(maxBitrate: 0) { urls = [other] }
         guard !urls.isEmpty else { throw SaveError.http(404) }
         let partial = partialVideo(name)
+        let label = media.type == .gif ? "GIF" : "video"
         for (index, url) in urls.enumerated() {
+            setProgress(post, stage: .preparing, what: "\(label) size")
             // Ask the size before pulling a 200 MB clip over a Bluetooth-relayed link.
             let length = await Self.length(of: url)
             if let length {
@@ -462,10 +510,13 @@ final class SavedStore: ObservableObject {
                 }
             }
             var sound: URL? = nil
-            if index > 0 { sound = try? await fetchSound(of: media, as: name) }
+            if index > 0 {
+                setProgress(post, stage: .downloading, what: "sound")
+                sound = try? await fetchSound(of: media, as: name)
+            }
             let temporary: URL
             do {
-                temporary = try await downloadVideo(url, total: length, to: partial)
+                temporary = try await downloadVideo(url, total: length, to: partial, post: post, label: label)
             } catch {
                 note("video \(name) failed: \(error.localizedDescription)")
                 throw error
@@ -483,6 +534,7 @@ final class SavedStore: ObservableObject {
                 }
             }
             let finalSize = Self.size(of: temporary)
+            setProgress(post, stage: .finishing, done: finalSize, total: length ?? finalSize)
             let kept = try await keep(temporary, as: name)
             forgetSound(name)
             note("video saved: \(name) \(finalSize) bytes")
@@ -500,10 +552,12 @@ final class SavedStore: ObservableObject {
 
     /// X's CDN supports byte ranges. One request per MB, appended to a file that stays
     /// between tries: a dropped link, app suspension or wrist-down continues from here.
-    private func downloadVideo(_ url: URL, total: Int64?, to partial: URL) async throws -> URL {
+    private func downloadVideo(_ url: URL, total: Int64?, to partial: URL,
+                               post: String, label: String) async throws -> URL {
         let fm = FileManager.default
         guard let total, total > 0 else {
             // No length from the server: one request, nothing to range over.
+            setProgress(post, stage: .downloading, what: label)
             try? fm.removeItem(at: partial)
             let (file, response) = try await URLSession.shared.download(from: url)
             if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
@@ -512,6 +566,7 @@ final class SavedStore: ObservableObject {
             }
             try? fm.removeItem(at: partial)
             try fm.moveItem(at: file, to: partial)
+            setProgress(post, stage: .downloading, what: label, done: Self.size(of: partial))
             return partial
         }
         var done = Self.size(of: partial)
@@ -519,6 +574,7 @@ final class SavedStore: ObservableObject {
             try? fm.removeItem(at: partial)
             done = 0
         }
+        setProgress(post, stage: .downloading, what: label, done: done, total: total)
         if done == total { return partial }
         if !fm.fileExists(atPath: partial.path), !fm.createFile(atPath: partial.path, contents: nil) {
             throw URLError(.cannotCreateFile)
@@ -544,6 +600,7 @@ final class SavedStore: ObservableObject {
                     try out.write(contentsOf: chunk)
                 }
                 done += received
+                setProgress(post, stage: .downloading, what: label, done: done, total: total)
             } else if status == 200 {
                 // Range ignored: the server sent the whole file.
                 let received = Self.size(of: file)
@@ -555,6 +612,7 @@ final class SavedStore: ObservableObject {
                     throw URLError(.cannotDecodeContentData)
                 }
                 done = received
+                setProgress(post, stage: .downloading, what: label, done: done, total: total)
             } else if status == 416, done == total {
                 return partial
             } else {

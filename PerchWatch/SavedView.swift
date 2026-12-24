@@ -1,3 +1,4 @@
+import Foundation
 import SwiftUI
 import XKit
 
@@ -199,6 +200,85 @@ private struct SavedRow: View {
     }
 }
 
+/// Download status for an opened saved post: a bar, what it is doing and how much is left.
+struct SavedDownloadProgress: View {
+    let id: String
+    @ObservedObject private var saved = SavedStore.shared
+    @AppStorage(PerchSettings.accent) private var accentRaw = AccentChoice.blue.rawValue
+
+    private static func bytes(_ count: Int64) -> String {
+        ByteCountFormatter.string(fromByteCount: count, countStyle: .binary)
+    }
+
+    var body: some View {
+        if let p = saved.progress[id] {
+            let color = p.stage == .paused ? Color.orange
+                : (AccentChoice(rawValue: accentRaw) ?? .blue).color
+            VStack(alignment: .leading, spacing: 4) {
+                DownloadBar(fraction: p.fraction, color: color)
+                HStack(alignment: .firstTextBaseline, spacing: 4) {
+                    Text(p.title)
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(p.stage == .paused ? .orange : .secondary)
+                        .lineLimit(1)
+                    Spacer(minLength: 2)
+                    if let left = p.left {
+                        Text("\(Self.bytes(left)) left")
+                            .font(.system(size: 11).monospacedDigit())
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    } else if p.done > 0 {
+                        Text("\(Self.bytes(p.done))")
+                            .font(.system(size: 11).monospacedDigit())
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                }
+                if let total = p.total, total > 0 {
+                    Text("\(Self.bytes(p.done)) of \(Self.bytes(total))")
+                        .font(.system(size: 10).monospacedDigit())
+                        .foregroundStyle(.tertiary)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("\(p.title), \(p.left.map { "\(Self.bytes($0)) left" } ?? "")")
+        }
+    }
+}
+
+private struct DownloadBar: View {
+    let fraction: Double?
+    let color: Color
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.isLuminanceReduced) private var wristDown
+
+    var body: some View {
+        GeometryReader { geo in
+            ZStack(alignment: .leading) {
+                Capsule().fill(Color.white.opacity(0.16))
+                if let fraction {
+                    Capsule()
+                        .fill(color)
+                        .frame(width: max(3, geo.size.width * CGFloat(min(1, max(0, fraction)))))
+                        .animation(.linear(duration: 0.25), value: fraction)
+                } else {
+                    TimelineView(.animation(minimumInterval: 1.0 / 30, paused: reduceMotion || wristDown)) { context in
+                        let phase = context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 1.2) / 1.2
+                        let width = geo.size.width * 0.3
+                        let travel = geo.size.width - width
+                        Capsule()
+                            .fill(color)
+                            .frame(width: width)
+                            .offset(x: travel * CGFloat((1 - cos(phase * 2 * Double.pi)) / 2))
+                    }
+                }
+            }
+        }
+        .frame(height: 5)
+    }
+}
+
 struct SavedDetailView: View {
     let id: String
 
@@ -263,14 +343,22 @@ struct SavedDetailView: View {
                 QuotedTweetView(tweet: quote, hidesMedia: true)
             }
 
-            if store.saving.contains(id) {
-                Label("Downloading", systemImage: "arrow.down.circle")
-                    .font(.system(size: 12))
-                    .foregroundStyle(.secondary)
-            } else if let problem = store.problemText(post) {
-                Label(problem, systemImage: "exclamationmark.triangle")
-                    .font(.system(size: 12))
-                    .foregroundStyle(.orange)
+            let paused = store.progress[id]?.stage == .paused
+            if store.saving.contains(id) || paused {
+                if store.progress[id] == nil {
+                    Label("Downloading", systemImage: "arrow.down.circle")
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
+                } else {
+                    SavedDownloadProgress(id: id)
+                }
+            }
+            if !store.saving.contains(id), let problem = store.problemText(post) {
+                if !paused || post.problem != nil {
+                    Label(problem, systemImage: "exclamationmark.triangle")
+                        .font(.system(size: 12))
+                        .foregroundStyle(.orange)
+                }
                 Button { store.retry(id) } label: {
                     Label("Retry download", systemImage: "arrow.clockwise").glassWideButton()
                 }

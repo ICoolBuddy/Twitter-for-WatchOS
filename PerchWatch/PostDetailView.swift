@@ -263,8 +263,19 @@ private struct SaveStatus: View {
     @ObservedObject private var saved = SavedStore.shared
 
     var body: some View {
+        let paused = saved.progress[id]?.stage == .paused
         Group {
-            if saved.saving.contains(id) {
+            if saved.saving.contains(id), saved.progress[id] != nil {
+                SavedDownloadProgress(id: id)
+            } else if paused {
+                VStack(spacing: 4) {
+                    SavedDownloadProgress(id: id)
+                    Button { saved.retry(id) } label: {
+                        Text("Retry download").glassChip(selected: false)
+                    }
+                    .buttonStyle(.swipeSafe)
+                }
+            } else if saved.saving.contains(id) {
                 Text("Downloading…").foregroundStyle(.secondary)
             } else if let post = saved.post(id), let why = saved.problemText(post) {
                 Text(why).foregroundStyle(.orange)
