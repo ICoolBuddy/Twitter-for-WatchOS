@@ -351,12 +351,15 @@ final class LaunchTarget: ObservableObject {
 @MainActor
 final class Navigator: ObservableObject {
     @Published var path: [Route] = []
+    /// DIAGNOSTIC: the pushed pages' own `dismiss`, the top one last.
+    static var dismissers: [(id: UUID, close: () -> Void)] = []
 
     func back() {
         guard !path.isEmpty else { return }
         switch PopVariant.current {
         case "animated": withAnimation(.default) { _ = path.removeLast() }
         case "assign": path = Array(path.dropLast())
+        case "dismiss": if let top = Self.dismissers.last { top.close() } else { path.removeLast() }
         case "later": DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { self.path.removeLast() }
         default: path.removeLast()
         }
@@ -777,10 +780,17 @@ struct RouteView: View {
     /// Pops one screen by state (no `dismiss()` round trip).
     var pop: (() -> Void)? = nil
     @EnvironmentObject private var app: AppModel
+    @Environment(\.dismiss) private var dismiss
+    @State private var id = UUID()
 
     var body: some View {
         screen
             .environment(\.popScreen, pop)
+            .onAppear {
+                Navigator.dismissers.removeAll { $0.id == id }
+                Navigator.dismissers.append((id, { dismiss() }))
+            }
+            .onDisappear { Navigator.dismissers.removeAll { $0.id == id } }
     }
 
     @ViewBuilder

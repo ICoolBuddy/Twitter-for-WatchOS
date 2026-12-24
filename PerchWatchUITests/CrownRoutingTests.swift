@@ -1198,16 +1198,22 @@ final class CrownRoutingTests: XCTestCase {
     /// DIAGNOSTIC: who makes the page vanish, watchOS' own way back or ours. Filmed.
     func test72_swipeBackSpeeds() {
         guard Self.selected("SHOT12") else { return }
-        for variant in ["system", "now", "animated", "assign", "later"] {
+        for variant in ["dismiss", "dismiss-swipe", "now-swipe"] {
             app?.terminate()
-            launch(extra: ["-PerchPop", variant])
+            launch(extra: ["-PerchPop", variant.replacingOccurrences(of: "-swipe", with: "")])
             _ = tap("chrome.menuToggle"); settle()
-            for round in 0..<2 {
+            for round in 0..<3 {
                 guard slowScrollTap("menu.bookmarks", label: "Bookmarks"),
                       probe("bookmarks").waitForExistence(timeout: 10) else { XCTFail("SHOT12: no Bookmarks"); continue }
                 Thread.sleep(forTimeInterval: 1.2)
                 print("SHOT12 \(variant) \(round) from \(Date().timeIntervalSince1970)")
-                app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: 34, dy: 38)).tap()
+                if variant.hasSuffix("swipe") {
+                    app.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.55))
+                        .press(forDuration: 0.02, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.55)),
+                               withVelocity: XCUIGestureVelocity([900, 2500, 6000][round]), thenHoldForDuration: 0)
+                } else {
+                    app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: 34, dy: 38)).tap()
+                }
                 print("SHOT12 \(variant) \(round) to \(Date().timeIntervalSince1970) back=\(probe("menu").exists)")
                 Thread.sleep(forTimeInterval: 1.2)
             }
