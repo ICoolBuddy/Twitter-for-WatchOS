@@ -32,15 +32,43 @@ final class PlaylistStore: ObservableObject {
     }
     var chosen: [String] { lists[current] }
 
+    /// Where a playlist was left.
+    struct Place: Codable, Equatable {
+        var clip: String
+        var second: Double
+    }
+    private static let placesKey = "perch.playlists.places"
+    /// One per name; nil = from the beginning.
+    @Published private var places: [Place?] {
+        didSet { UserDefaults.standard.set(try? JSONEncoder().encode(places), forKey: Self.placesKey) }
+    }
+
+    func place(in clips: [PlaylistClip], list: Int) -> (index: Int, second: Double)? {
+        guard let place = places[list], let index = clips.firstIndex(where: { $0.id == place.clip }) else { return nil }
+        return (index, place.second)
+    }
+
+    func remember(_ place: Place?, list: Int) {
+        if places[list] != place { places[list] = place }
+    }
+
     private init() {
         let stored = UserDefaults.standard.array(forKey: Self.listsKey) as? [[String]] ?? []
         lists = Self.names.indices.map { stored.indices.contains($0) ? stored[$0] : [] }
         let last = UserDefaults.standard.integer(forKey: Self.currentKey)
         current = Self.names.indices.contains(last) ? last : 0
+        let left = UserDefaults.standard.data(forKey: Self.placesKey)
+            .flatMap { try? JSONDecoder().decode([Place?].self, from: $0) } ?? []
+        places = Self.names.indices.map { left.indices.contains($0) ? left[$0] : nil }
     }
 
     func toggle(_ id: String) {
-        if let place = lists[current].firstIndex(of: id) { lists[current].remove(at: place) } else { lists[current].append(id) }
+        guard let index = lists[current].firstIndex(of: id) else {
+            lists[current].append(id)
+            return
+        }
+        lists[current].remove(at: index)
+        if places[current]?.clip == id { places[current] = nil }
     }
 
     /// Every saved video whose file is here. GIFs are silent and stay out.
@@ -66,7 +94,17 @@ struct PlaylistView: View {
     @State private var viewer: MediaTarget?
 
     @AppStorage(PerchSettings.textScale) private var storedScale = 1.0
+    @AppStorage(PerchSettings.boldText) private var boldText = false
     private var textScale: CGFloat { CGFloat(storedScale) }
+
+    /// A saved video is still on its way, or its download failed.
+    private var waitsForVideo: Bool {
+        saved.items.contains { post in
+            post.tweet.displayed.media.enumerated().contains { index, media in
+                media.type == .video && saved.savedCopy(tweetID: post.id, index: index) == nil
+            }
+        }
+    }
 
     private var picked: [PlaylistClip] {
         let byID = Dictionary((clips ?? []).map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
@@ -106,13 +144,15 @@ struct PlaylistView: View {
     }
 
     private var empty: some View {
-        VStack(spacing: 6) {
+        let waits = waitsForVideo
+        return VStack(spacing: 6) {
             Image(systemName: "play.square.stack")
                 .font(.title2)
                 .foregroundStyle(.secondary)
-            Text("No saved videos")
+            Text(waits ? "Not downloaded yet" : "No saved videos")
                 .font(.system(size: 15, weight: .semibold))
-            Text("Open a post with a video and tap the download button. It can be picked here then.")
+            Text(waits ? "Your saved video appears here once it is downloaded. Saved shows how it is going."
+                : "Open a post with a video and tap the download button. It can be picked here then.")
                 .font(.caption2)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
@@ -147,8 +187,10 @@ struct PlaylistView: View {
                 .frame(maxWidth: .infinity, minHeight: 40, alignment: .leading)
                 .padding(.bottom, 4)
         } else {
-            Button { play(picked) } label: {
-                Label(summary(picked), systemImage: "play.fill")
+            let place = playlist.place(in: picked, list: playlist.current)
+            let title = place.map { "Resume \($0.index + 1) of \(picked.count)" } ?? summary(picked)
+            Button { play(picked, from: place?.index ?? 0) } label: {
+                Label(title, systemImage: "play.fill")
                     .monospacedDigit()
                     .lineLimit(1)
                     .minimumScaleFactor(0.8)
@@ -157,7 +199,20 @@ struct PlaylistView: View {
             .buttonStyle(.swipeSafe)
             .padding(.bottom, 4)
             .accessibilityIdentifier("playlist.play")
-            .accessibilityLabel("Play \(summary(picked)), repeating")
+            .accessibilityLabel(place == nil ? "Play \(title), repeating" : title)
+            if place != nil {
+                Button {
+                    playlist.remember(nil, list: playlist.current)
+                    play(picked, from: 0)
+                } label: {
+                    Label("Start over", systemImage: "arrow.counterclockwise")
+                        .frame(maxWidth: .infinity)
+                        .glassChip(selected: false)
+                }
+                .buttonStyle(.swipeSafe)
+                .padding(.bottom, 4)
+                .accessibilityIdentifier("playlist.startOver")
+            }
         }
     }
 
@@ -187,7 +242,7 @@ struct PlaylistView: View {
                         .lineLimit(1)
                     if !clip.text.isEmpty {
                         Text(clip.text)
-                            .font(.system(size: 13 * textScale))
+                            .font(.system(size: 13 * textScale, weight: boldText ? .semibold : .regular))
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
                     }
@@ -204,11 +259,17 @@ struct PlaylistView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.swipeSafe)
-        .accessibilityElement(children: .ignore)
         .accessibilityIdentifier("playlist.clip.\(clip.id)")
         .accessibilityLabel("\(clip.author). \(clip.text)")
-        .accessibilityValue(place.map { "Number \($0 + 1) in playlist \(PlaylistStore.names[playlist.current])" } ?? "Not in playlist \(PlaylistStore.names[playlist.current])")
-        .accessibilityAddTraits(place == nil ? .isButton : [.isButton, .isSelected])
+        .accessibilityValue(spoken(clip, place))
+        .accessibilityAddTraits(place == nil ? [] : .isSelected)
+    }
+
+    private func spoken(_ clip: PlaylistClip, _ place: Int?) -> String {
+        let list = PlaylistStore.names[playlist.current]
+        let state = place.map { "Number \($0 + 1) in playlist \(list)" } ?? "Not in playlist \(list)"
+        guard let seconds = clip.media.duration, seconds > 0 else { return state }
+        return "\(state), \(Self.length(seconds)) long"
     }
 
     /// Its number in the playlist, or an empty ring.
@@ -228,8 +289,9 @@ struct PlaylistView: View {
         }
     }
 
-    private func play(_ picked: [PlaylistClip]) {
-        guard let first = picked.first else { return }
+    private func play(_ picked: [PlaylistClip], from index: Int) {
+        guard picked.indices.contains(index) else { return }
+        let first = picked[index]
         // To the viewer it is one saved video; the player joins the clips.
         let whole = XMedia(id: "playlist", type: .video, url: first.media.url,
                            width: first.media.width, height: first.media.height, altText: "Playlist")

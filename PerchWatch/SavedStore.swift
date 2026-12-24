@@ -25,6 +25,13 @@ final class SavedStore: ObservableObject {
 
     private enum SaveError: Error {
         case http(Int), tooBig, noRoom, watchFull
+        /// No room: trying the others again is no use either.
+        var isForAll: Bool {
+            switch self {
+            case .noRoom, .watchFull: return true
+            case .http, .tooBig: return false
+            }
+        }
         var message: String {
             switch self {
             case .http(let code): return code == 404 || code == 403 ? "Media no longer available" : "Media unavailable (\(code))"
@@ -284,16 +291,22 @@ final class SavedStore: ObservableObject {
         let t = tweet.displayed
         var working = post
         var problem: SaveError?
+        /// Something is missing only for now.
+        var hiccup = false
         var written: [String] = []
         func get(_ url: URL, _ name: String, maxBytes: Int64? = nil) async -> String? {
             do {
                 let n = try await fetch(url, as: name, maxBytes: maxBytes)
                 written.append(n)
                 return n
+            } catch SaveError.http(let code) where SavedPost.isPassing(status: code) {
+                hiccup = true
+                return nil
             } catch let e as SaveError {
                 if problem == nil { problem = e }
                 return nil
             } catch {
+                hiccup = true
                 // A full Watch looked like a network hiccup: no message, retried forever.
                 if problem == nil, Self.isOutOfSpace(error) { problem = .watchFull }
                 return nil
@@ -350,7 +363,10 @@ final class SavedStore: ObservableObject {
         // Removed and saved again: the new download finds these files and goes on.
         guard !Task.isCancelled else { return }
         if isIncomplete(working) {
-            if let problem {
+            if let problem, hiccup, !problem.isForAll {
+                // One attachment is gone and another only failed for now: that one is still wanted.
+                working.problem = problem.message
+            } else if let problem {
                 working.failedAttempts = (working.failedAttempts ?? 0) + 1
                 // A size/room problem never fixes itself: give up right away.
                 if case .tooBig = problem { working.failedAttempts = Limit.attempts }

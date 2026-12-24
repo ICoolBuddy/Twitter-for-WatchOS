@@ -6,6 +6,7 @@ import SwiftUI
 enum PlaybackLog {
     private static let key = "playbackLog"
     private static let capacity = 120
+    private static let next = "next video: "
     private static let clock: DateFormatter = {
         let f = DateFormatter()
         f.locale = Locale(identifier: "en_US_POSIX")
@@ -17,7 +18,12 @@ enum PlaybackLog {
 
     /// Written at once: the app can be suspended or closed right after.
     static func add(_ text: String) {
-        let all = lines + [clock.string(from: Date()) + " " + text]
+        var all = lines
+        // A playlist of short videos would push out everything that explains a pause: of several
+        // switches in a row only the last one is kept.
+        if text.hasPrefix(next), !text.hasPrefix(next + "paused"), let last = all.last,
+           last.contains(" " + next), !last.contains(" " + next + "paused") { all.removeLast() }
+        all.append(clock.string(from: Date()) + " " + text)
         UserDefaults.standard.set(Array(all.suffix(capacity)), forKey: key)
     }
 

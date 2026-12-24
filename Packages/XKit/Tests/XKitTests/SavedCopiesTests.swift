@@ -125,4 +125,9 @@ final class SavedCopiesTests: XCTestCase {
         XCTAssertEqual(read.posts.map(\.id), ["1"])
         XCTAssertEqual(read.removed, ["9"])
     }
+
+    func testOnlyXsOwnTroublePasses() {
+        for status in [408, 429, 500, 502, 503] { XCTAssertTrue(SavedPost.isPassing(status: status), "\(status)") }
+        for status in [200, 401, 403, 404, 410] { XCTAssertFalse(SavedPost.isPassing(status: status), "\(status)") }
+    }
 }

@@ -161,11 +161,14 @@ final class PostStateStore: ObservableObject {
         if queue.count != before { saveQueue() }
     }
 
+    /// `confirmed` starts as what the button showed, not as what this copy of the post says: two
+    /// copies can disagree, and then a tap "agreed" with X already and was never sent. A tap that
+    /// still waits is shown too, but X does not have it.
     func toggleLike(_ t: XTweet) {
         guard let client else { return }
         var s = state(for: t)
         let key = Key(kind: .like, tweetId: t.id)
-        if confirmed[key] == nil { confirmed[key] = t.liked }
+        if confirmed[key] == nil { confirmed[key] = isQueued(key, account: accountId) ? t.liked : s.liked }
         s.liked.toggle()
         s.likeCount = max(0, s.likeCount + (s.liked ? 1 : -1))
         apply(s, to: t.id)
@@ -177,7 +180,7 @@ final class PostStateStore: ObservableObject {
         guard let client else { return }
         var s = state(for: t)
         let key = Key(kind: .retweet, tweetId: t.id)
-        if confirmed[key] == nil { confirmed[key] = t.retweeted }
+        if confirmed[key] == nil { confirmed[key] = isQueued(key, account: accountId) ? t.retweeted : s.retweeted }
         s.retweeted.toggle()
         s.retweetCount = max(0, s.retweetCount + (s.retweeted ? 1 : -1))
         apply(s, to: t.id)
@@ -188,7 +191,7 @@ final class PostStateStore: ObservableObject {
         guard let client else { return }
         var s = state(for: t)
         let key = Key(kind: .bookmark, tweetId: t.id)
-        if confirmed[key] == nil { confirmed[key] = t.bookmarked }
+        if confirmed[key] == nil { confirmed[key] = isQueued(key, account: accountId) ? t.bookmarked : s.bookmarked }
         s.bookmarked.toggle()
         apply(s, to: t.id)
         if !s.bookmarked { dropStored(t.id, "bookmarks") }
@@ -315,7 +318,12 @@ final class PostStateStore: ObservableObject {
         while let action = queue.first(where: belongsToActive) {
             let key = Key(kind: action.kind, tweetId: action.tweetId)
             // A worker is already sending a newer state for this post.
-            if running.contains(key) { removeQueued(key, account: account); continue }
+            if running.contains(key) {
+                // No wish of this account: the worker is the one of the account before. Later, then.
+                guard desired[key] != nil else { return }
+                removeQueued(key, account: account)
+                continue
+            }
             // The same worker a tap uses: taken back while it is being sent, the new wish
             // is sent after it. Sent from here, that second tap was lost and X kept the first.
             desired[key] = action.on

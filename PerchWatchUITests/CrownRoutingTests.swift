@@ -1243,70 +1243,139 @@ final class CrownRoutingTests: XCTestCase {
         XCTAssertEqual(sources.dropFirst().filter { $0 == "stored" }.count, 2, "played from: \(sources)")
     }
 
-    /// SHOT14: the playlists. In A it picks square, wide, tall, in B only tall; plays them for longer than they
-    /// last (12 s), so the pictures show every shape and the start over; closes; the choice is
-    /// still there after a relaunch.
-    func test74_playlist() {
-        guard Self.selected("SHOT14") else { return }
-        func row(_ n: Int) -> XCUIElement { element("playlist.clip.990000000000000000\(n)/0") }
-        launch(extra: ["-PerchFixtureClips", "YES"])
-        guard pushFromMenu("menu.playlist", probe: "playlist"), row(1).waitForExistence(timeout: 10) else {
-            XCTFail("SHOT14: the playlist did not open"); return
+    // MARK: Playlists: three test clips, 1 wide, 2 tall, 3 square, 4 s each
+
+    private func clipRow(_ n: Int) -> XCUIElement { element("playlist.clip.990000000000000000\(n)/0") }
+
+    private func openPlaylists(_ extra: [String] = []) -> Bool {
+        launch(extra: ["-PerchFixtureClips", "YES"] + extra)
+        guard pushFromMenu("menu.playlist", probe: "playlist"), clipRow(1).waitForExistence(timeout: 10) else {
+            XCTFail("the playlist did not open"); return false
         }
-        func showList(_ list: String) {
-            let button = element("playlist.list." + list)
-            for _ in 0..<4 where !button.isHittable { app.swipeDown(); settle() }
-            button.tap()
-            settle()
-            XCTAssertTrue(button.isSelected, "SHOT14: playlist \(list) did not open")
+        return true
+    }
+
+    private func showList(_ list: String) {
+        let button = element("playlist.list." + list)
+        for _ in 0..<4 where !button.isHittable { app.swipeDown(); settle() }
+        button.tap()
+        settle()
+        XCTAssertTrue(button.isSelected, "playlist \(list) did not open")
+    }
+
+    private func tapClip(_ n: Int) {
+        for _ in 0..<4 where !clipRow(n).isHittable { nudge() }
+        clipRow(n).tap()
+        settle()
+    }
+
+    /// Empties playlist `list` and picks these clips in this order.
+    private func fill(_ list: String, _ clips: [Int]) {
+        showList(list)
+        for n in 1...3 where clipRow(n).isSelected { tapClip(n) }
+        showList(list)
+        for n in clips {
+            tapClip(n)
+            XCTAssertTrue(clipRow(n).isSelected, "clip \(n) was not picked")
         }
-        func pick(_ n: Int) {
-            for _ in 0..<4 where !row(n).isHittable { nudge() }
-            row(n).tap()
-            settle()
-        }
-        // Left over from an earlier run on the same simulator.
-        for list in ["B", "A"] {
-            showList(list)
-            for n in 1...3 where row(n).isSelected { pick(n) }
-        }
-        showList("A")
-        shot("140-nothing-picked")
-        for n in [3, 1, 2] {
-            pick(n)
-            XCTAssertTrue(row(n).isSelected, "SHOT14: clip \(n) was not picked")
-        }
-        shot("141-picked-bottom")
-        showList("B")
-        for n in 1...3 { XCTAssertFalse(row(n).isSelected, "SHOT14: clip \(n) is in B too") }
-        pick(2)
-        shot("142-list-b")
-        showList("A")
-        for n in 1...3 { XCTAssertTrue(row(n).isSelected, "SHOT14: B changed A (clip \(n))") }
-        shot("142-picked-top")
-        let play = element("playlist.play")
-        guard play.waitForExistence(timeout: 5) else { XCTFail("SHOT14: no Play button"); return }
+        showList(list)
+    }
+
+    private func startPlaylist(_ button: String = "playlist.play") -> Bool {
+        let play = element(button)
+        guard play.waitForExistence(timeout: 5) else { XCTFail("no \(button)"); return false }
         play.tap()
         guard element("video.source.network").waitForExistence(timeout: 30) else {
-            shot("143-never-played"); XCTFail("SHOT14: it never played"); return
+            shot("never-played"); XCTFail("it never played"); return false
         }
+        return true
+    }
+
+    private func film(_ name: String, _ frames: Int) {
         let began = Date()
-        for i in 0..<18 {
-            shot(String(format: "143-play-%02d-at-%04dms", i, Int(Date().timeIntervalSince(began) * 1000)))
+        for i in 0..<frames {
+            shot(String(format: "%@-%02d-at-%05dms", name, i, Int(Date().timeIntervalSince(began) * 1000)))
             Thread.sleep(forTimeInterval: 0.9)
         }
+    }
+
+    /// SHOT14: A gets square, wide, tall, B only tall. A plays for longer than it lasts (12 s), so
+    /// the pictures show every shape and the start over. After a relaunch the choice is still
+    /// there and Play goes on with the video it was closed in; Start over begins with the first.
+    func test74_playlist() {
+        guard Self.selected("SHOT14"), openPlaylists() else { return }
+        fill("B", [])
+        fill("A", [])
+        shot("140-nothing-picked")
+        fill("A", [3, 1, 2])
+        showList("B")
+        for n in 1...3 { XCTAssertFalse(clipRow(n).isSelected, "clip \(n) is in B too") }
+        tapClip(2)
+        shot("142-list-b")
+        showList("A")
+        for n in 1...3 { XCTAssertTrue(clipRow(n).isSelected, "B changed A (clip \(n))") }
+        shot("142-picked-top")
+        guard startPlaylist() else { return }
+        film("143-play", 18)
         _ = closeViewer()
         settle()
-        XCTAssertTrue(onScreen("playlist"), "SHOT14: closing the video did not return to the playlist")
+        XCTAssertTrue(onScreen("playlist"), "closing the video did not return to the playlist")
+        XCTAssertTrue(element("playlist.startOver").exists, "it does not offer to go on")
+        shot("144-left")
         app.terminate()
-        launch(extra: ["-PerchFixtureClips", "YES"])
-        guard pushFromMenu("menu.playlist", probe: "playlist"), row(1).waitForExistence(timeout: 10) else {
-            XCTFail("SHOT14: the playlist did not open again"); return
-        }
-        for n in 1...3 { XCTAssertTrue(row(n).isSelected, "SHOT14: clip \(n) was forgotten") }
-        shot("144-after-relaunch")
+        guard openPlaylists() else { return }
+        for n in 1...3 { XCTAssertTrue(clipRow(n).isSelected, "clip \(n) was forgotten") }
+        XCTAssertTrue(element("playlist.startOver").exists, "the place was forgotten")
+        shot("145-after-relaunch")
         showList("B")
-        XCTAssertEqual((1...3).filter { row($0).isSelected }, [2], "SHOT14: B was not kept")
+        XCTAssertEqual((1...3).filter { clipRow($0).isSelected }, [2], "B was not kept")
+        showList("A")
+        guard startPlaylist() else { return }
+        film("146-resumed", 3)
+        _ = closeViewer()
+        settle()
+        guard startPlaylist("playlist.startOver") else { return }
+        film("147-start-over", 2)
+        _ = closeViewer()
+    }
+
+    /// SHOT15: next after 2 s and previous 1.5 s later (square, wide, square); then a hand
+    /// double-tap, which must hold the picture for longer than a clip lasts and not close it.
+    func test75_playlistControls() {
+        guard Self.selected("SHOT15"), openPlaylists(["-PerchPlaylistStep", "YES"]) else { return }
+        fill("C", [3, 1, 2])
+        guard startPlaylist() else { return }
+        film("150-step", 7)
+        _ = closeViewer()
+        app.terminate()
+        guard openPlaylists() else { return }
+        fill("C", [3, 1, 2])
+        guard startPlaylist(element("playlist.startOver").exists ? "playlist.startOver" : "playlist.play") else { return }
+        XCUIDevice.shared.perform(handGesture: .doubleTap)
+        Thread.sleep(forTimeInterval: 1)
+        XCTAssertTrue(element("media.viewer").exists, "the pinch closed the video")
+        film("151-paused", 7)
+        XCUIDevice.shared.perform(handGesture: .doubleTap)
+        film("152-goes-on", 7)
+        XCTAssertTrue(element("media.viewer").exists, "the second pinch closed the video")
+        _ = closeViewer()
+    }
+
+    /// SHOT16: a file that is no video: alone it says so, among others it is passed over.
+    func test76_playlistBroken() {
+        guard Self.selected("SHOT16"), openPlaylists(["-PerchFixtureBroken", "YES"]) else { return }
+        fill("C", [2])
+        element("playlist.play").tap()
+        let message = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "label BEGINSWITH %@", "Videos unavailable")).firstMatch
+        XCTAssertTrue(message.waitForExistence(timeout: 20), "nothing says that the video cannot be played")
+        shot("160-broken-alone")
+        _ = closeViewer()
+        settle()
+        fill("C", [3, 2, 1])
+        guard startPlaylist() else { return }
+        film("161-broken-in-the-middle", 14)
+        _ = closeViewer()
     }
 
     /// SHOT8: the loading light, on Notifications (its title is the widest). The last line

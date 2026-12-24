@@ -44,7 +44,12 @@ enum FixtureHarness {
                 guard let file = Bundle.main.url(forResource: "clip-\(i + 1)", withExtension: type) else { return nil }
                 let target = store.directory.appendingPathComponent("\(kind)-\(id).\(type)")
                 try? FileManager.default.removeItem(at: target)
-                try? FileManager.default.copyItem(at: file, to: target)
+                // `-PerchFixtureBroken YES`: the tall one is not a video at all.
+                if i == 1, type == "mp4", UserDefaults.standard.bool(forKey: "PerchFixtureBroken") {
+                    try? Data(repeating: 65, count: 20_000).write(to: target)
+                } else {
+                    try? FileManager.default.copyItem(at: file, to: target)
+                }
             }
             let media = XMedia(id: "clip-\(i + 1)", type: .video,
                                url: URL(string: "https://pbs.twimg.com/media/clip-\(i + 1).jpg")!,

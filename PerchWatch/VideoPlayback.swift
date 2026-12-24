@@ -86,6 +86,10 @@ final class VideoPlayback: ObservableObject {
     private var queued: [(item: AVPlayerItem, clip: PlaylistClip)] = []
     private var nextClip = 0
     private var unplayable: Set<String> = []
+    /// Which of the playlists this is, for the place it was left at.
+    private var list = 0
+    private var startSecond: Double?
+    private var rememberedAt = Date.distantPast
     /// The clip Now Playing names.
     private var namedClip: String?
     /// The page is on screen. The audio session can take seconds to start (the route
@@ -155,6 +159,7 @@ final class VideoPlayback: ObservableObject {
         if clips.isEmpty {
             player.replaceCurrentItem(with: AVPlayerItem(url: stored ?? levels[level].url))
         } else {
+            list = PlaylistStore.shared.current
             startClips()
         }
         player.volume = 1
@@ -184,12 +189,45 @@ final class VideoPlayback: ObservableObject {
     /// again after the last. Not one joined timeline: the player draws everything on it in the
     /// shape of the first video, also with a track per shape (simulator, 2026-12-24).
     private func startClips() {
+        unplayable = []
+        let place = PlaylistStore.shared.place(in: clips, list: list)
+        lineUp(from: place?.index ?? 0, at: place?.second)
+    }
+
+    private func lineUp(from index: Int, at second: Double? = nil) {
         queue?.removeAllItems()
         queued = []
-        nextClip = 0
-        unplayable = []
+        nextClip = index
+        startSecond = second
         namedClip = nil
         feedClips()
+    }
+
+    /// Next and previous, from the headphones or Now Playing. Like Apple's Music: "previous"
+    /// starts the video again unless it has only just begun.
+    func step(_ by: Int) {
+        guard let now = queued.first?.clip, let place = clips.firstIndex(of: now) else { return }
+        if by < 0, position > 3 {
+            scrub(bySeconds: -position)
+        } else {
+            lineUp(from: (place + by + clips.count) % clips.count)
+            position = 0
+            duration = 0
+            log("stepped")
+            rememberPlace(now: true)
+        }
+        resume()
+        keepTitle()
+    }
+
+    /// Where the playlist goes on the next time, also when watchOS closes Perch meanwhile.
+    private func rememberPlace(now: Bool = false) {
+        guard let clip = queued.first?.clip, !loading,
+              now || Date().timeIntervalSince(rememberedAt) > 10 else { return }
+        rememberedAt = Date()
+        // The very beginning is no place to go on from.
+        let begins = clip.id == clips.first?.id && position < 3
+        PlaylistStore.shared.remember(begins ? nil : PlaylistStore.Place(clip: clip.id, second: position), list: list)
     }
 
     /// Drops what has been played and fills up. True when another video is on now.
@@ -198,9 +236,17 @@ final class VideoPlayback: ObservableObject {
         guard let queue, !clips.isEmpty, unplayable.count < clips.count else { return false }
         let before = queued.first?.item
         if let now = queue.currentItem, let place = queued.firstIndex(where: { $0.item === now }) {
+            noteFailed(queued.prefix(place))
             queued.removeFirst(place)
         } else if queue.items().isEmpty {
+            noteFailed(queued[...])
             queued = []
+        }
+        guard unplayable.count < clips.count else {
+            queue.removeAllItems()
+            queued = []
+            failed = "Videos unavailable"
+            return false
         }
         // Three: a clip of a second or two must not run the queue dry with the wrist down.
         while queued.count < 3 {
@@ -208,6 +254,10 @@ final class VideoPlayback: ObservableObject {
             nextClip = (nextClip + 1) % clips.count
             guard !unplayable.contains(clip.id) else { continue }
             let item = AVPlayerItem(url: clip.file)
+            if let second = startSecond {
+                startSecond = nil
+                item.seek(to: CMTime(seconds: second, preferredTimescale: 600), completionHandler: nil)
+            }
             guard queue.canInsert(item, after: nil) else { break }
             queue.insert(item, after: nil)
             queued.append((item, clip))
@@ -215,10 +265,16 @@ final class VideoPlayback: ObservableObject {
         return before != nil && queued.first?.item !== before
     }
 
+    /// The queue can drop a broken file by itself, before the ticker sees it.
+    private func noteFailed(_ gone: ArraySlice<(item: AVPlayerItem, clip: PlaylistClip)>) {
+        for entry in gone where entry.item.status == .failed { unplayable.insert(entry.clip.id) }
+    }
+
     private func clipChanged() {
         guard feedClips() else { return }
         position = 0
         duration = 0
+        rememberPlace(now: true)
         keepTitle()
         log("next video")
     }
@@ -351,6 +407,7 @@ final class VideoPlayback: ObservableObject {
     /// playback that is not happening. The audio session stays up so coming back keeps
     /// background audio; `teardown` (the viewer closing) releases it.
     func stop() {
+        rememberPlace(now: true)
         wantsPlayback = false
         ticker?.cancel()
         ticker = nil
@@ -444,6 +501,9 @@ final class VideoPlayback: ObservableObject {
         center.skipBackwardCommand.preferredIntervals = [15]
         on(center.skipForwardCommand) { _ = $0.scrub(bySeconds: 15) }
         on(center.skipBackwardCommand) { _ = $0.scrub(bySeconds: -15) }
+        guard !clips.isEmpty else { return }
+        on(center.nextTrackCommand) { $0.step(1) }
+        on(center.previousTrackCommand) { $0.step(-1) }
     }
 
     private func resume() {
@@ -549,6 +609,7 @@ final class VideoPlayback: ObservableObject {
             Task { @MainActor in
                 // The last chance to write before the app may be suspended.
                 self?.updateNowPlaying(force: true)
+                self?.rememberPlace(now: true)
                 self?.log("left Perch")
                 self?.goOnInBackground()
             }
@@ -682,6 +743,7 @@ final class VideoPlayback: ObservableObject {
         if length.isFinite, length > 0, abs(length - duration) > 0.01 { duration = length }
         let now = player.currentTime().seconds
         if scrubTarget == nil, now.isFinite, abs(now - position) > 0.05 { position = now }
+        rememberPlace()
         let playing = player.timeControlStatus == .playing
         // Replayed or scrubbed back with the system player's own controls: no
         // longer ended, so a later Play (Now Playing, Bluetooth) must not restart.

@@ -42,11 +42,20 @@ struct HomeFeedSetup {
         list.topFetch = { top in
             let ids = await MainActor.run { seen.drain() }
             let p = try await client.homeTimeline(k, cursor: top, context: .refresh, seenTweetIds: ids)
+            // Does X leave posts out after a long break? Settings, Debug, Request log tells.
+            if k == .following {
+                let dates = p.items.compactMap { $0.tweets.first?.createdAt }
+                let span = dates.min().map { "oldest \(Int(Date().timeIntervalSince($0) / 60)) min ago" } ?? "none"
+                await RequestLog.shared.record(method: "-", url: nil, status: nil, durationMs: 0,
+                                               note: "Following, newer posts: \(p.items.count), \(span), more below: \(p.bottomCursor != nil)")
+            }
             return (p.items, p.bottomCursor, p.topCursor)
         }
         list.alreadySeen = { seen.wasSeen($0) }
-        list.onFirstPage = { items, _ in
-            TimelineDiskCache.save(items, scope: scope)
+        list.onFirstPage = { [weak list = self.list] items, _ in
+            // With the older posts that are still on screen: this answer alone can be short.
+            let first = Set(items.map(\.id))
+            TimelineDiskCache.save(items + (list?.items ?? []).filter { !first.contains($0.id) }, scope: scope)
             ComplicationPublisher.feedRefreshed()
         }
         // Both feeds stay alive in the pager: only the one on screen loads pictures.

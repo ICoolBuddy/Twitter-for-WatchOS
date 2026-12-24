@@ -48,7 +48,7 @@ endpoints.json     query IDs, feature flags, signer indices; identical copy in X
 - `BackgroundAudio` owns the long-form session for all videos: ask at every video with sound and never look at the route first, because the Watch borrows headphones from the iPhone only when an app
   activates. A late answer counts; the session is released 20 s after the last video. Settings → Playback log tells what happened.
 - **Playlists** (Menu → Playlist; three, A B C): saved videos in the order they were tapped, back to back in an `AVQueuePlayer`, the first one again after the last. `VideoPlayback` keeps three waiting; Now
-  Playing names the one that is on. **Do not join them into one `AVMutableComposition`:** watchOS draws every clip in the shape of the first, also with a track per shape, and has no `AVVideoComposition` (2026-12-24).
+  Playing names the one that is on. `PlaylistStore` keeps the place of each (written every 10 s and at every switch). The hand double-tap is pause on a video and close on a photo or GIF. **Do not join them into one `AVMutableComposition`:** watchOS draws every clip in the shape of the first, also with a track per shape, and has no `AVVideoComposition` (2026-12-24).
 - `SwipeBack` goes back from anywhere on a pushed screen. Button and swipe both use `Navigator.back()`, which calls the page's own `dismiss`: `path.removeLast()` makes the page vanish at once, over black. `SwipeGuard` and `.swipeSafe` stop a tap that ends a swipe.
 - Buttons that Perch draws use `Glass`; titles use `ScreenTitle` (watchOS ignores tint on `navigationTitle`). Text follows `PerchSettings.textScale` and `boldText`.
 - Settings off means no work: with notifications off nothing may request them, with background refresh off Perch does not ask to be woken.
@@ -111,7 +111,8 @@ A new run on the same branch cancels the one in progress. Runs in parallel need 
 ## Watch scenarios
 Each has a doc comment in `CrownRoutingTests.swift`. Pick the ones the change can touch.
 - SHOT13: a video opened again plays from `VideoStore` (Caches, 200 MB in all, 40 MB each, longest unused goes first)
-- SHOT14: the playlist (`-PerchFixtureClips YES` saves three test clips of different shapes)
+- SHOT14 the playlists, going on after a relaunch; SHOT15 next, previous, pause with a hand double-tap; SHOT16 a file that is no video (`-PerchFixtureClips YES` saves three test clips of different
+  shapes, `-PerchFixtureBroken YES` breaks the tall one, `-PerchPlaylistStep YES` presses next and previous)
 - Crown: S1 cold start, S2-S6 pager and menu button, S7-S11 lists and posts, S12 S14 S21 media, S15 S16 profile sheet, S17-S20 S22 S23 menu lists, SP1-SP3 keeping the place
 - Refresh: SR1 crown at the top, SR2 finger, SR3 a spin into the top must not refresh, S38 up and down
 - Back and taps: S24-S29, S31. Watch face taps: S32, S33. Feeds after a switch or return: S34-S37

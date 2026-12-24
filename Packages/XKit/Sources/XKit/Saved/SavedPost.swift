@@ -54,6 +54,10 @@ public struct SavedPost: Codable, Identifiable, Hashable, Sendable {
         problem = try? c.decodeIfPresent(String.self, forKey: .problem)
     }
 
+    /// X is having a moment (too many requests, a server error): says nothing about the file, so
+    /// it is asked for again and does not use up one of the attempts.
+    public static func isPassing(status: Int) -> Bool { status == 429 || status == 408 || status >= 500 }
+
     // MARK: Files
 
     /// The photo, video or GIF of one attachment. nil: it was not saved. The first video

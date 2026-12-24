@@ -95,7 +95,10 @@ final class SavedCopyStore: ObservableObject {
     nonisolated static func takeOver(_ file: URL) -> URL? {
         let own = folder.appendingPathComponent(arrivalPrefix + UUID().uuidString)
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        return (try? FileManager.default.moveItem(at: file, to: own)) == nil ? nil : own
+        guard (try? FileManager.default.moveItem(at: file, to: own)) != nil else { return nil }
+        // A move keeps the old date, and `tidy` removes what arrived long ago.
+        try? FileManager.default.setAttributes([.creationDate: Date()], ofItemAtPath: own.path)
+        return own
     }
 
     func received(_ file: URL, kind: String, name: String?) {

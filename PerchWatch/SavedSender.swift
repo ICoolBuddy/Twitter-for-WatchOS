@@ -52,12 +52,13 @@ final class SavedSender {
         let made = await Task.detached(priority: .utility) { Self.write(index) }.value
         guard let (file, digest) = made else { return }
         let onTheWay = session.outstandingFileTransfers.filter { $0.file.metadata?[Self.key] as? String == "list" }
+        // An older list must not arrive after this state, also when the iPhone already has this one.
+        onTheWay.filter { $0.file.metadata?["digest"] as? String != digest }.forEach { $0.cancel() }
         guard digest != delivered, !onTheWay.contains(where: { $0.file.metadata?["digest"] as? String == digest }) else {
             mayDiffer = false
             try? FileManager.default.removeItem(at: file)
             return
         }
-        onTheWay.forEach { $0.cancel() }
         mayDiffer = false
         session.transferFile(file, metadata: [Self.key: "list", "digest": digest])
     }

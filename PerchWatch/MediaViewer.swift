@@ -81,7 +81,8 @@ struct MediaViewer: View {
                 if media.count > 1 { counter }
             }
 
-            closeGesture
+            // On a video the hand double-tap is pause (`MediaVideoPage`): closing ended a playlist.
+            if !showsVideo { closeGesture }
             accessibleClose
             #if DEBUG
             // Crown routing tests: "the viewer is open", whichever close button it has.
@@ -216,7 +217,9 @@ struct MediaViewer: View {
             }
     }
 
-    /// Hand double-tap closes the viewer too.
+    private var showsVideo: Bool { media.indices.contains(selection) && media[selection].type == .video }
+
+    /// Hand double-tap closes a photo or GIF too.
     private var closeGesture: some View {
         Button {
             close()
@@ -486,6 +489,15 @@ private struct MediaVideoPage: View {
 
             if let volume = volumeHUD { volumeOverlay(volume) }
 
+            if media.type == .video {
+                Button { playback.togglePlayPause() } label: { Color.clear }
+                    .buttonStyle(.plain)
+                    .frame(width: 1, height: 1)
+                    .opacity(0)
+                    .accessibilityHidden(true)
+                    .handGestureShortcut(.primaryAction, isEnabled: isActive && !closing)
+            }
+
             #if DEBUG
             // For the UI test SHOT13: where the video comes from, once it plays.
             if !playback.loading {
@@ -512,6 +524,18 @@ private struct MediaVideoPage: View {
         .onChange(of: playback.systemVolume) { _, value in
             if isActive, !closing { showVolume(value) }
         }
+        #if DEBUG
+        // Nobody can press headphones in the simulator: `-PerchPlaylistStep YES` goes to the next
+        // video after 2 s and back to the one before 1.5 s later.
+        .task {
+            guard !clips.isEmpty, UserDefaults.standard.bool(forKey: "PerchPlaylistStep") else { return }
+            while playback.loading, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(100)) }
+            try? await Task.sleep(for: .seconds(2))
+            playback.step(1)
+            try? await Task.sleep(for: .seconds(1.5))
+            playback.step(-1)
+        }
+        #endif
         .onChange(of: closing) { _, closing in
             if closing { playback.stop() }
         }

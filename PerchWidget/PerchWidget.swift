@@ -216,7 +216,15 @@ struct ComplicationView: View {
         .privacySensitive()
         .containerBackground(for: .widget) { Color.clear }
         // The number on the face is what was tapped: open on it. Nothing unread = the feed.
-        .widgetURL(entry.snapshot.unread > 0 ? URL(string: "perch://notifications") : nil)
+        .widgetURL(link)
+    }
+
+    /// Without a link Perch came back on whatever screen it was left on.
+    private var link: URL? {
+        if entry.snapshot.unread > 0 { return URL(string: "perch://notifications") }
+        let text = entry.snapshot.text
+        let fromFollowing = entry.snapshot.following?.first?.text == text && entry.snapshot.forYou?.first?.text != text
+        return URL(string: fromFollowing ? "perch://feed/following" : "perch://feed/forYou")
     }
 
     // MARK: Circular — bird + unread count

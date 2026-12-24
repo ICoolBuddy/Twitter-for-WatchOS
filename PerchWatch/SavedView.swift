@@ -16,7 +16,7 @@ struct SavedView: View {
     }
 
     private func size(_ bytes: Int64) -> String {
-        ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
+        ByteCountFormatter.string(fromByteCount: bytes, countStyle: .binary)      // the limit is 250 of these
     }
 
     var body: some View {
