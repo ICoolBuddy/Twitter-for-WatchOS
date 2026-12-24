@@ -87,4 +87,25 @@ public struct SavedPost: Codable, Identifiable, Hashable, Sendable {
         files.union(tweet.displayed.media.indices.dropFirst()
             .filter { tweet.displayed.media[$0].type != .photo }.map { Self.poster(id, $0) })
     }
+
+    // MARK: Sharper videos (iPhone only)
+
+    /// X's best file of a video, when that is better than what the Watch keeps (the smallest).
+    public struct SharperVideo: Hashable, Sendable {
+        public let name: String
+        public let url: URL
+    }
+
+    public func sharperVideo(at index: Int) -> SharperVideo? {
+        let media = tweet.displayed.media
+        guard media.indices.contains(index), media[index].type == .video else { return nil }
+        let files = media[index].variants.filter { $0.contentType == "video/mp4" && $0.url.scheme == "https" }
+        guard let best = files.max(by: { ($0.bitrate ?? 0) < ($1.bitrate ?? 0) }),
+              best.url != media[index].lowestBitrateMP4 else { return nil }
+        return SharperVideo(name: "hd-\(id)-\(index).mp4", url: best.url)
+    }
+
+    public var sharperVideos: [SharperVideo] {
+        tweet.displayed.media.indices.compactMap(sharperVideo(at:))
+    }
 }

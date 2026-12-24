@@ -196,37 +196,25 @@ struct AccountsScreen: View {
     // MARK: Accounts
 
     private func row(_ account: XAccount) -> some View {
-        let active = account.id == app.activeAccountId
-        let user = account.user ?? (active ? app.viewer : nil)
-        return Button {
-            guard !active else { return }
-            Task { await app.switchAccount(to: account.id) }
-        } label: {
-            HStack(spacing: 12) {
+        // Not a choice: the Watch picks its own account and never says which (owner, 2026-12-24).
+        let user = account.user ?? (account.id == app.activeAccountId ? app.viewer : nil)
+        return HStack(spacing: 12) {
+            if let user {
+                Avatar(user: user, size: 44)
+            } else {
+                Circle().fill(Color(.tertiarySystemFill)).frame(width: 44, height: 44)
+            }
+            VStack(alignment: .leading, spacing: 1) {
+                Text(user?.name ?? "X account").font(.headline)
                 if let user {
-                    Avatar(user: user, size: 44)
-                } else {
-                    Circle().fill(Color(.tertiarySystemFill)).frame(width: 44, height: 44)
-                }
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(user?.name ?? "X account").font(.headline)
-                    if let user {
-                        Text("@" + user.screenName).font(.subheadline).foregroundStyle(.secondary)
-                    }
-                }
-                .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
-                Spacer(minLength: 8)
-                // With one account there is nothing to tell apart.
-                if active, app.accounts.count > 1 {
-                    Image(systemName: "checkmark")
-                        .font(.body.weight(.semibold))
-                        .foregroundStyle(Theme.accent)
-                        .accessibilityLabel("In use")
+                    Text("@" + user.screenName).font(.subheadline).foregroundStyle(.secondary)
                 }
             }
-            .contentShape(Rectangle())
+            .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
+            Spacer(minLength: 8)
         }
-        .buttonStyle(.plain)
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
             Button("Remove", role: .destructive) { removing = account }
         }

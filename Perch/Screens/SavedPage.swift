@@ -3,9 +3,10 @@ import SwiftUI
 import XKit
 
 /// The posts saved on the Watch, to read on a bigger screen. Everything is a file on this
-/// iPhone; nothing is loaded from X.
+/// iPhone. Only the sharper copy of a video comes from X (`SharperVideos`).
 struct SavedPage: View {
     @ObservedObject private var store = SavedCopyStore.shared
+    @ObservedObject private var sharper = SharperVideos.shared
     @Environment(\.openURL) private var openURL
     /// The picture or video open in the system's viewer, and the others of its post.
     @State private var opened: URL?
@@ -47,6 +48,12 @@ struct SavedPage: View {
             if store.arriving > 0 {
                 Text(store.arriving == 1 ? "1 file is still coming from your Watch."
                      : "\(store.arriving) files are still coming from your Watch.")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            }
+            if !sharper.loading.isEmpty {
+                Text(sharper.loading.count == 1 ? "1 video is loading in full quality over Wi-Fi."
+                     : "\(sharper.loading.count) videos are loading in full quality over Wi-Fi.")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
             }
@@ -112,11 +119,11 @@ struct SavedPage: View {
 
     private func tile(_ post: SavedPost, _ media: XMedia, _ index: Int, ratio: CGFloat) -> some View {
         let file = post.file(at: index)
-        let here = store.url(file)
+        let here = store.best(post, at: index)
         let picture = media.type == .photo ? here : store.url(post.poster(at: index))
         return Button {
             guard let here else { return }
-            beside = post.tweet.displayed.media.indices.compactMap { store.url(post.file(at: $0)) }
+            beside = post.tweet.displayed.media.indices.compactMap { store.best(post, at: $0) }
             opened = here
         } label: {
             Color(.secondarySystemFill)

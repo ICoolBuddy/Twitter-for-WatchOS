@@ -77,6 +77,24 @@ final class SavedCopiesTests: XCTestCase {
         XCTAssertTrue(two.possibleFiles.contains("poster-1-1.jpg"))
     }
 
+    func testTheSharpestFileOfAVideo() {
+        func video(_ rates: [Int]) -> SavedPost {
+            var p = post("1", media: [.photo, .video], files: ["img-1-0.jpg", ""], video: "video-1.mp4")
+            p.tweet.media[1].variants = rates.map {
+                XVideoVariant(url: URL(string: "https://example.com/\($0).mp4")!, bitrate: $0, contentType: "video/mp4")
+            } + [XVideoVariant(url: URL(string: "https://example.com/a.m3u8")!, bitrate: nil, contentType: "application/x-mpegURL")]
+            return p
+        }
+        let sharp = video([832_000, 256_000, 10_368_000, 2_176_000]).sharperVideos
+        XCTAssertEqual(sharp.map(\.name), ["hd-1-1.mp4"])
+        XCTAssertEqual(sharp.map(\.url.lastPathComponent), ["10368000.mp4"])
+        // The Watch already has the only file there is.
+        XCTAssertEqual(video([256_000]).sharperVideos, [])
+        XCTAssertEqual(video([]).sharperVideos, [])
+        // Never asked of the Watch.
+        XCTAssertFalse(video([256_000, 832_000]).possibleFiles.contains("hd-1-1.mp4"))
+    }
+
     func testAnUnreadablePostDoesNotCostTheOthers() throws {
         let good = try JSONSerialization.jsonObject(with: JSONEncoder().encode(index([post("1")], removed: ["9"], at: 10)))
         var dict = try XCTUnwrap(good as? [String: Any])

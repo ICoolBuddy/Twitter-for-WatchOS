@@ -16,6 +16,8 @@ enum PerchSettings {
     static let boldText = "boldText"
     /// Videos keep playing in the background through Bluetooth audio (default ON).
     static let backgroundVideo = "backgroundVideo"
+    /// A video starts again at its end (default OFF). GIFs always do.
+    static let loopVideos = "loopVideos"
     /// `AccentChoice.rawValue`.
     static let accent = "accentChoice"
     /// `PhotoStyle.rawValue`: pictures in lists (an opened post always shows them).
@@ -46,6 +48,7 @@ enum PerchSettings {
             textScale: 1.0,
             boldText: false,
             backgroundVideo: true,
+            loopVideos: false,
             accent: AccentChoice.blue.rawValue,
             photos: PhotoStyle.large.rawValue,
             showActions: true,

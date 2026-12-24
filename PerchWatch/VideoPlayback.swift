@@ -106,9 +106,12 @@ final class VideoPlayback: ObservableObject {
         player.replaceCurrentItem(with: AVPlayerItem(url: levels[level].url))
         player.volume = 1
         observeSystemVolume()
-        // GIFs loop (the page seeks back on the end notification): never pausing at
-        // the end keeps the system player's end-of-video controls from popping up.
-        player.actionAtItemEnd = media.type == .gif ? .none : .pause
+        isGIF = media.type == .gif
+        observeEnd()
+        // What loops never pauses at the end: that keeps the system player's end-of-video
+        // controls from popping up, and the sound session alive in the background.
+        player.actionAtItemEnd = loops ? .none : .pause
+        player.audiovisualBackgroundPlaybackPolicy = .automatic
         self.title = title
         self.caption = caption
         startTicker()
@@ -129,6 +132,9 @@ final class VideoPlayback: ObservableObject {
             }
             self.backgroundSession = background
             self.sessionToken = token
+            // Left to itself the system pauses a video when its app leaves the screen, also
+            // with a background audio session (owner, 2026-12-24).
+            self.player.audiovisualBackgroundPlaybackPolicy = background ? .continuesIfPossible : .automatic
             guard self.wantsPlayback else { return }
             self.player.play()
             if background {
@@ -204,6 +210,8 @@ final class VideoPlayback: ObservableObject {
         player.replaceCurrentItem(with: nil)
         mediaId = nil
         loading = true
+        observers.forEach(NotificationCenter.default.removeObserver)
+        observers.removeAll()
         volumeObservation?.invalidate()
         volumeObservation = nil
         clearNowPlaying()
@@ -285,8 +293,48 @@ final class VideoPlayback: ObservableObject {
         player.play()
     }
 
-    func markEnded() {
-        endedFlag = true
+    // MARK: The end, and leaving the app
+
+    private var isGIF = false
+    /// Read at the end, so the setting also counts for a video that is already playing.
+    private var loops: Bool { isGIF || PerchSettings.isOn(PerchSettings.loopVideos) }
+    private var observers: [NSObjectProtocol] = []
+
+    /// Here and not in the view: a view does not have to be up to date in the background.
+    private func observeEnd() {
+        guard observers.isEmpty else { return }
+        let center = NotificationCenter.default
+        observers.append(center.addObserver(forName: AVPlayerItem.didPlayToEndTimeNotification,
+                                            object: nil, queue: .main) { [weak self] note in
+            let item = note.object as? AVPlayerItem
+            Task { @MainActor in
+                guard let self, let item, item === self.player.currentItem, self.wantsPlayback else { return }
+                if self.loops {
+                    self.position = 0
+                    self.replay()
+                    self.updateNowPlaying(force: true)
+                } else {
+                    self.endedFlag = true
+                }
+            }
+        })
+        observers.append(center.addObserver(forName: WKApplication.didEnterBackgroundNotification,
+                                            object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in self?.goOnInBackground() }
+        })
+    }
+
+    /// Should the system have paused it all the same: what the reader did by hand with Play
+    /// in Now Playing. A video they had paused themselves stays paused.
+    private func goOnInBackground() {
+        guard backgroundSession, wantsPlayback, isPlaying else { return }
+        Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 500_000_000)
+            guard let self, self.backgroundSession, self.wantsPlayback, !self.endedFlag,
+                  self.player.timeControlStatus == .paused else { return }
+            self.player.play()
+            self.updateNowPlaying(force: true)
+        }
     }
 
     /// Scrub by a number of seconds (positive = forward), clamped to the video.

@@ -282,6 +282,7 @@ private struct BatterySettings: View {
 private struct SoundSettings: View {
     @AppStorage(PerchSettings.haptics) private var haptics = true
     @AppStorage(PerchSettings.backgroundVideo) private var backgroundVideo = true
+    @AppStorage(PerchSettings.loopVideos) private var loopVideos = false
 
     var body: some View {
         List {
@@ -293,7 +294,12 @@ private struct SoundSettings: View {
             Section {
                 Toggle("Keep videos playing", isOn: $backgroundVideo)
             } footer: {
-                Text("Sound goes on with your wrist down, through Bluetooth headphones.")
+                Text("Sound goes on with your wrist down or outside Perch, through Bluetooth headphones.")
+            }
+            Section {
+                Toggle("Loop videos", isOn: $loopVideos)
+            } footer: {
+                Text("A video starts again when it ends.")
             }
         }
         .screenTitle("Sound & touch")

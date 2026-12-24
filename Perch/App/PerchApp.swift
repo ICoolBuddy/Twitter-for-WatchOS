@@ -38,6 +38,7 @@ struct PerchApp: App {
                 await app.refreshEndpointsIfStale()
             }
         }
+        .backgroundTask(.urlSession(SharperVideos.sessionID)) { await SharperVideos.shared.wake() }
     }
 }
 

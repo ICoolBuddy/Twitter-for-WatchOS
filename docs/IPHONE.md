@@ -1,7 +1,8 @@
 # Perch for iPhone
 
 It connects X accounts to the Watch. It is not an X client: no feeds, no posting (owner, 2026-12-20). The one thing to read here is the copy of the
-posts saved on the Watch (owner, 2026-12-23): files only, nothing is loaded from X.
+posts saved on the Watch (owner, 2026-12-23): files only. The one thing loaded from X is the best file of a saved video, over Wi-Fi
+(owner, 2026-12-24: the Watch's small copy looked poor).
 
 ## Look
 - One flat sky (`Theme.sky`), system lists, system text styles. No gradients, no cards of our own, no icon rows, no numbered circles.

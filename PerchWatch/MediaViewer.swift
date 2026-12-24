@@ -498,13 +498,6 @@ private struct MediaVideoPage: View {
                 playback.stop()
             }
         }
-        .onReceive(NotificationCenter.default.publisher(for: AVPlayerItem.didPlayToEndTimeNotification)) { note in
-            guard isActive, !closing, let item = note.object as? AVPlayerItem,
-                  item === playback.player.currentItem else { return }
-            // GIFs loop: the player does not pause at the end (`actionAtItemEnd`
-            // = .none), so the system controls never pop up between loops.
-            if media.type == .gif { playback.replay() } else { playback.markEnded() }
-        }
         .accessibilityLabel(media.altText ?? (media.type == .gif ? "GIF" : "Video"))
     }
 

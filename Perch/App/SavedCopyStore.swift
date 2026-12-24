@@ -94,7 +94,9 @@ final class SavedCopyStore: ObservableObject {
         if isFixture { return }
         #endif
         if unread { load() }
-        guard !unread, WCSession.isSupported() else { return }
+        guard !unread else { return }
+        getSharper()
+        guard WCSession.isSupported() else { return }
         let session = WCSession.default
         guard session.activationState == .activated, session.isWatchAppInstalled else { return }
         let message: [String: Any]
@@ -122,11 +124,37 @@ final class SavedCopyStore: ObservableObject {
         guard !unread else { return }
         copies.remove(id, at: Date())
         if save() { deleteOrphans() }
+        getSharper()        // stops the download of a removed post
+    }
+
+    // MARK: Sharper videos
+
+    /// The Watch keeps X's smallest file; on this screen that looks poor (owner, 2026-12-24).
+    private func getSharper() {
+        SharperVideos.shared.load(posts.flatMap(\.sharperVideos).filter { !present.contains($0.name) })
+    }
+
+    func sharperArrived(_ file: URL, name: String) {
+        defer { try? FileManager.default.removeItem(at: file) }
+        guard posts.contains(where: { $0.sharperVideos.contains { $0.name == name } }) else { return }
+        var target = directory.appendingPathComponent(name)
+        try? FileManager.default.removeItem(at: target)
+        guard (try? FileManager.default.moveItem(at: file, to: target)) != nil else { return }
+        // Hundreds of megabytes that X still has: not for the iPhone's backup.
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        try? target.setResourceValues(values)
+        present.insert(name)
+    }
+
+    /// The best file here of one attachment; nil: none yet.
+    func best(_ post: SavedPost, at index: Int) -> URL? {
+        url(post.sharperVideo(at: index)?.name) ?? url(post.file(at: index))
     }
 
     /// Files no post here uses, except what is just arriving.
     private func deleteOrphans() {
-        let keep = copies.files
+        let keep = copies.files.union(posts.flatMap { $0.sharperVideos.map(\.name) })
         for name in present where !keep.contains(name) && name.contains("-") && !name.hasPrefix(Self.arrivalPrefix) {
             try? FileManager.default.removeItem(at: directory.appendingPathComponent(name))
             present.remove(name)
