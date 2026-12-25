@@ -645,7 +645,11 @@ final class SavedStore: ObservableObject {
             } catch {
                 note("video \(name) failed: \(error.localizedDescription)")
                 // Hundreds of megabytes of a broken-off video must not keep a full Watch full.
-                if Self.isOutOfSpace(error) { try? FileManager.default.removeItem(at: partial) }
+                // Nor the pieces the system has loaded, and it must not load more of them.
+                if Self.isOutOfSpace(error) {
+                    try? FileManager.default.removeItem(at: partial)
+                    SavedBackground.shared.cancel(post: post, videos: [name])
+                }
                 throw error
             }
             if Self.size(of: temporary) > Limit.videoBytes {

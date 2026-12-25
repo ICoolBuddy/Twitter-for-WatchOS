@@ -142,19 +142,22 @@ final class SavedBackground: NSObject, URLSessionDownloadDelegate {
 
     // MARK: Woken by the system
 
-    private var eventsEnded = false
+    /// When the system last said that it has told everything. A time, not a yes: one left over from an
+    /// earlier round would end the next wait before its pieces are here.
+    private var eventsEnded: Date?
+    private var haveEventsEnded: Bool { eventsEnded.map { Date().timeIntervalSince($0) < 10 } ?? false }
 
     /// watchOS started Perch because pieces are done. The session has to exist to hear of them.
     func wake() async {
         _ = session
         // The end may have been told before this ran.
-        for _ in 0..<40 where !eventsEnded { try? await Task.sleep(nanoseconds: 200_000_000) }
-        eventsEnded = false
+        for _ in 0..<40 where !haveEventsEnded { try? await Task.sleep(nanoseconds: 200_000_000) }
+        eventsEnded = nil
         await SavedStore.shared.finishArrived()
     }
 
     nonisolated func urlSessionDidFinishEvents(forBackgroundURLSession session: URLSession) {
-        Task { @MainActor in self.eventsEnded = true }
+        Task { @MainActor in self.eventsEnded = Date() }
     }
 
     nonisolated func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask,
