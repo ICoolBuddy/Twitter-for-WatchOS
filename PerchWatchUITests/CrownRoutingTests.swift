@@ -1389,11 +1389,11 @@ final class CrownRoutingTests: XCTestCase {
         shot("140-nothing-picked")
         fill("1", [3, 1, 2])
         showList("2")
-        for n in 1...3 { XCTAssertFalse(clipRow(n).isSelected, "clip \(n) is in B too") }
+        for n in 1...3 { XCTAssertFalse(clipRow(n).isSelected, "clip \(n) is in 2 too") }
         tapClip(2)
         shot("142-list-b")
         showList("1")
-        for n in 1...3 { XCTAssertTrue(clipRow(n).isSelected, "B changed A (clip \(n))") }
+        for n in 1...3 { XCTAssertTrue(clipRow(n).isSelected, "2 changed 1 (clip \(n))") }
         shot("142-picked-top")
         guard startPlaylist() else { return }
         film("143-play", 18)
@@ -1408,7 +1408,7 @@ final class CrownRoutingTests: XCTestCase {
         XCTAssertTrue(element("playlist.startOver").exists, "the place was forgotten")
         shot("145-after-relaunch")
         showList("2")
-        XCTAssertEqual((1...3).filter { clipRow($0).isSelected }, [2], "B was not kept")
+        XCTAssertEqual((1...3).filter { clipRow($0).isSelected }, [2], "2 was not kept")
         showList("1")
         guard startPlaylist() else { return }
         film("146-resumed", 3)

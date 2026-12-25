@@ -179,6 +179,13 @@ public struct XMedia: Codable, Hashable, Sendable, Identifiable {
             .map(\.url)
     }
 
+    /// An MP4 whose own sound is as good as the streaming playlist's. Measured on X's files: 32 kbit/s
+    /// mono in the smallest, 64 in the middle one, 128 stereo from 2,176,000 up. A video that was
+    /// uploaded small has none of those.
+    public func hasBestSound(_ url: URL) -> Bool {
+        (variants.first { $0.url == url }?.bitrate ?? 0) >= 2_000_000
+    }
+
     /// The streaming playlist, which has the best sound on its own (`SoundTrack`).
     public var streamURL: URL? { variants.first { $0.contentType == "application/x-mpegURL" }?.url }
 

@@ -94,6 +94,9 @@ endpoints.json     query IDs, feature flags, signer indices; identical copy in X
 The iPhone logs in through x.com in a non-persistent web view, or from pasted cookies. `PhoneSync` sends accounts, endpoints and signing material over WatchConnectivity; payloads carry
 `origin` and a rising `seq`, and `WatchSync` applies only newer ones and acknowledges them. After that the Watch talks to X alone. Logging out travels both ways and must survive a closed link.
 
+Saved videos load on the Watch in 1 MB ranges into `tmp/partial-<name>`, which survives a broken link, a suspended app and a relaunch. Only an answer from X may discard it (another length, 416, a full Watch), never a missing
+answer. Progress lives in `SavedProgress`, not in `SavedStore`: it changes with every megabyte. Below 2,176 kbit/s an MP4 has poorer sound, `SoundTrack` puts the playlist's in.
+
 Saved posts are copied one way, Watch to iPhone: `SavedSender` sends its list as a file (only when its digest changed), `SavedDownloads` then loads the pictures
 and videos from X itself (videos on Wi-Fi only), and `SavedCopyStore` asks the Watch only for the files X no longer has. The rules are in `SavedCopies` (XKit, tested): a post leaves the iPhone only when it was removed by hand, because a reinstalled Watch has an empty list. Simulators
 do not deliver files between the two, so the transfer itself can only be tested on real devices.

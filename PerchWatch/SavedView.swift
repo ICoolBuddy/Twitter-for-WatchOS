@@ -99,6 +99,8 @@ struct SavedView: View {
     /// post page). Photos keep the post link in the row; the post is still under the header,
     /// text and quote.
     private func openMedia(_ post: SavedStore.SavedPost) {
+        // The end of a swipe back that began on the tile is not a tap.
+        guard !SwipeGuard.isActive else { return }
         let tweet = post.tweet.displayed
         let target = MediaTarget(media: tweet.media, startIndex: 0, title: tweet.author.name,
                                  caption: tweet.text, saved: store.savedCopies(tweetID: post.id))
@@ -203,7 +205,7 @@ private struct SavedRow: View {
 /// Download status for an opened saved post: a bar, what it is doing and how much is left.
 struct SavedDownloadProgress: View {
     let id: String
-    @ObservedObject private var saved = SavedStore.shared
+    @ObservedObject private var progress = SavedProgress.shared
     @AppStorage(PerchSettings.accent) private var accentRaw = AccentChoice.blue.rawValue
 
     private static func bytes(_ count: Int64) -> String {
@@ -211,7 +213,7 @@ struct SavedDownloadProgress: View {
     }
 
     var body: some View {
-        if let p = saved.progress[id] {
+        if let p = progress.posts[id] {
             let color = p.stage == .paused ? Color.orange
                 : (AccentChoice(rawValue: accentRaw) ?? .blue).color
             VStack(alignment: .leading, spacing: 4) {
@@ -279,6 +281,29 @@ private struct DownloadBar: View {
     }
 }
 
+/// How the download of an opened saved post goes. On its own, so that only these lines are drawn
+/// again with every megabyte.
+private struct SavedDetailStatus: View {
+    let id: String
+    let saving: Bool
+    let problem: String?
+    @ObservedObject private var progress = SavedProgress.shared
+
+    var body: some View {
+        if progress.posts[id] != nil {
+            SavedDownloadProgress(id: id)
+        } else if saving {
+            Label("Downloading", systemImage: "arrow.down.circle")
+                .font(.system(size: 12))
+                .foregroundStyle(.secondary)
+        } else if let problem {
+            Label(problem, systemImage: "exclamationmark.triangle")
+                .font(.system(size: 12))
+                .foregroundStyle(.orange)
+        }
+    }
+}
+
 struct SavedDetailView: View {
     let id: String
 
@@ -343,22 +368,9 @@ struct SavedDetailView: View {
                 QuotedTweetView(tweet: quote, hidesMedia: true)
             }
 
-            let paused = store.progress[id]?.stage == .paused
-            if store.saving.contains(id) || paused {
-                if store.progress[id] == nil {
-                    Label("Downloading", systemImage: "arrow.down.circle")
-                        .font(.system(size: 12))
-                        .foregroundStyle(.secondary)
-                } else {
-                    SavedDownloadProgress(id: id)
-                }
-            }
-            if !store.saving.contains(id), let problem = store.problemText(post) {
-                if !paused || post.problem != nil {
-                    Label(problem, systemImage: "exclamationmark.triangle")
-                        .font(.system(size: 12))
-                        .foregroundStyle(.orange)
-                }
+            let saving = store.saving.contains(id)
+            SavedDetailStatus(id: id, saving: saving, problem: saving ? nil : store.problemText(post))
+            if !saving, store.problemText(post) != nil {
                 Button { store.retry(id) } label: {
                     Label("Retry download", systemImage: "arrow.clockwise").glassWideButton()
                 }

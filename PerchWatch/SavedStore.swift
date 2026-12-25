@@ -26,6 +26,14 @@ struct DownloadProgress: Equatable {
     }
 }
 
+/// The progress of every running or broken-off download. Not part of `SavedStore`: it changes with
+/// every megabyte, and each view that watches the store would be drawn again each time.
+@MainActor
+final class SavedProgress: ObservableObject {
+    static let shared = SavedProgress()
+    @Published fileprivate(set) var posts: [String: DownloadProgress] = [:]
+}
+
 /// Offline copies of posts: the post's JSON, its avatar, its original photos and its
 /// video (X's highest-bitrate MP4 with its best sound put in, see `SoundTrack`). Stored in Application Support (not Caches, which
 /// the system may purge), so a saved post survives offline for good.
@@ -77,11 +85,11 @@ final class SavedStore: ObservableObject {
     private var byID: [String: SavedPost] = [:]
     /// Ids whose attachments are still downloading.
     @Published private(set) var saving: Set<String> = []
-    /// How far each post's download has got, for the post pages.
-    @Published private(set) var progress: [String: DownloadProgress] = [:]
     private func setProgress(_ id: String, stage: DownloadProgress.Stage, what: String = "",
                              done: Int64 = 0, total: Int64? = nil) {
-        progress[id] = DownloadProgress(stage: stage, what: what, done: done, total: total)
+        // The cancelled download of a removed post still runs to its end.
+        guard isSaved(id), !Task.isCancelled else { return }
+        SavedProgress.shared.posts[id] = DownloadProgress(stage: stage, what: what, done: done, total: total)
     }
     /// How many entries the index had when it was loaded. An empty in-memory list after
     /// a failed/corrupt load must never be written over a non-empty file.
@@ -277,7 +285,7 @@ final class SavedStore: ObservableObject {
         // Its download stops too: the link is shared with the feed.
         downloads.removeValue(forKey: id)?.task.cancel()
         saving.remove(id)
-        progress[id] = nil
+        SavedProgress.shared.posts[id] = nil
         for url in post.tweet.displayed.media.flatMap(\.mp4sToSave) { partial[url] = nil }
         for name in sounds.keys.filter({ $0.hasPrefix("video-" + id) }) { forgetSound(name) }
         for name in fileNames(post) where name.hasPrefix("video-") {
@@ -317,12 +325,12 @@ final class SavedStore: ObservableObject {
             guard downloads[post.id]?.run == run else { return }
             downloads[post.id] = nil
             saving.remove(post.id)
-            if let now = byID[post.id], !isIncomplete(now) {
-                progress[post.id] = nil
-            } else if let p = progress[post.id], p.done > 0 || p.total != nil {
-                progress[post.id] = DownloadProgress(stage: .paused, what: p.what, done: p.done, total: p.total)
+            // "Paused" is for a download that goes on later. One that failed for a reason says the reason.
+            if let now = byID[post.id], isIncomplete(now), now.problem == nil,
+               let p = SavedProgress.shared.posts[post.id], p.done > 0 || p.total != nil {
+                SavedProgress.shared.posts[post.id] = DownloadProgress(stage: .paused, what: p.what, done: p.done, total: p.total)
             } else {
-                progress[post.id] = nil
+                SavedProgress.shared.posts[post.id] = nil
             }
         }
         downloads[post.id] = (run, task)
@@ -486,9 +494,9 @@ final class SavedStore: ObservableObject {
         throw last
     }
 
-    /// The highest-bitrate size. The biggest MP4 already carries X's best sound (128 kbit/s
-    /// stereo, the streaming playlist's best too), so only a smaller fallback needs the
-    /// playlist's sound put in. Downloads go in 1 MB ranges into a file kept between tries:
+    /// The highest-bitrate size. The big MP4s already carry X's best sound (128 kbit/s stereo,
+    /// the streaming playlist's best too); the others get the playlist's sound put in.
+    /// Downloads go in 1 MB ranges into a file kept between tries:
     /// a dropped link or a wrist-down resumes instead of pulling tens of megabytes again.
     private func fetchVideo(_ media: XMedia, as name: String, post: String) async throws -> String {
         if FileManager.default.fileExists(atPath: directory.appendingPathComponent(name).path) { return name }
@@ -497,10 +505,11 @@ final class SavedStore: ObservableObject {
         guard !urls.isEmpty else { throw SaveError.http(404) }
         let partial = partialVideo(name)
         let label = media.type == .gif ? "GIF" : "video"
-        for (index, url) in urls.enumerated() {
-            setProgress(post, stage: .preparing, what: "\(label) size")
+        for url in urls {
+            setProgress(post, stage: .preparing, what: "\(label) size", done: Self.size(of: partial))
             // Ask the size before pulling a 200 MB clip over a Bluetooth-relayed link.
-            let length = await Self.length(of: url)
+            // No answer is not "unknown": it throws, and what is already here stays for the next try.
+            let length = try await Self.length(of: url)
             if let length {
                 if length > Limit.videoBytes { continue }
                 let used = (await usage()).total
@@ -508,17 +517,24 @@ final class SavedStore: ObservableObject {
                     note("video \(name): \(length) bytes, \(used) of \(Limit.totalBytes) used")
                     throw SaveError.noRoom
                 }
+                if let free = Self.freeBytes(partial), free < length - Self.size(of: partial) {
+                    note("video \(name): \(length) bytes, \(free) free on the Watch")
+                    try? FileManager.default.removeItem(at: partial)
+                    throw SaveError.watchFull
+                }
             }
             var sound: URL? = nil
-            if index > 0 {
+            if media.type == .video, !media.hasBestSound(url) {
                 setProgress(post, stage: .downloading, what: "sound")
-                sound = try? await fetchSound(of: media, as: name)
+                sound = try await fetchSound(of: media, as: name)
             }
             let temporary: URL
             do {
                 temporary = try await downloadVideo(url, total: length, to: partial, post: post, label: label)
             } catch {
                 note("video \(name) failed: \(error.localizedDescription)")
+                // Hundreds of megabytes of a broken-off video must not keep a full Watch full.
+                if Self.isOutOfSpace(error) { try? FileManager.default.removeItem(at: partial) }
                 throw error
             }
             if Self.size(of: temporary) > Limit.videoBytes {
@@ -587,18 +603,18 @@ final class SavedStore: ObservableObject {
             request.setValue("bytes=\(done)-\(end)", forHTTPHeaderField: "Range")
             let (file, response) = try await URLSession.shared.download(for: request)
             defer { try? fm.removeItem(at: file) }
-            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+            let http = response as? HTTPURLResponse
+            let status = http?.statusCode ?? 0
             if status == 206 {
                 let received = Self.size(of: file)
                 guard received > 0 else { throw URLError(.zeroByteResource) }
-                let out = try FileHandle(forWritingTo: partial)
-                defer { try? out.close() }
-                try out.seek(toOffset: UInt64(done))
-                let input = try FileHandle(forReadingFrom: file)
-                defer { try? input.close() }
-                while let chunk = try input.read(upToCount: 262_144), !chunk.isEmpty {
-                    try out.write(contentsOf: chunk)
+                // Exactly the bytes asked for, of the file that was measured.
+                guard let range = ContentRange(http?.value(forHTTPHeaderField: "Content-Range")),
+                      range.start == done, range.count == received, range.total == total else {
+                    try? fm.removeItem(at: partial)
+                    throw URLError(.badServerResponse)
                 }
+                try await Self.append(file, to: partial, at: done)
                 done += received
                 setProgress(post, stage: .downloading, what: label, done: done, total: total)
             } else if status == 200 {
@@ -613,9 +629,9 @@ final class SavedStore: ObservableObject {
                 }
                 done = received
                 setProgress(post, stage: .downloading, what: label, done: done, total: total)
-            } else if status == 416, done == total {
-                return partial
             } else {
+                // The file at X is not the one this began with.
+                if status == 416 { try? fm.removeItem(at: partial) }
                 throw SaveError.http(status)
             }
         }
@@ -626,11 +642,34 @@ final class SavedStore: ObservableObject {
         Task { await RequestLog.shared.record(method: "-", url: nil, status: nil, durationMs: 0, note: text) }
     }
 
-    nonisolated private static func length(of url: URL) async -> Int64? {
+    /// nil: X answered without a length. No connection and an error status throw: the length of an
+    /// error page was once taken for the video's.
+    nonisolated private static func length(of url: URL) async throws -> Int64? {
         var head = URLRequest(url: url)
         head.httpMethod = "HEAD"
-        guard let (_, response) = try? await URLSession.shared.data(for: head) else { return nil }
-        return (response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Content-Length").flatMap { Int64($0) }
+        let (_, response) = try await URLSession.shared.data(for: head)
+        guard let http = response as? HTTPURLResponse else { return nil }
+        guard (200..<300).contains(http.statusCode) else { throw SaveError.http(http.statusCode) }
+        return http.value(forHTTPHeaderField: "Content-Length").flatMap { Int64($0) }
+    }
+
+    /// Adds a loaded part, off the main thread. Only at the end of what is there: anything else
+    /// would leave a hole or write over good bytes.
+    nonisolated private static func append(_ part: URL, to file: URL, at offset: Int64) async throws {
+        let out = try FileHandle(forWritingTo: file)
+        defer { try? out.close() }
+        guard try out.seekToEnd() == UInt64(offset) else { throw URLError(.cannotWriteToFile) }
+        let input = try FileHandle(forReadingFrom: part)
+        defer { try? input.close() }
+        while let chunk = try input.read(upToCount: 262_144), !chunk.isEmpty {
+            try out.write(contentsOf: chunk)
+        }
+    }
+
+    /// Free storage where `file` is written; nil when the system does not say.
+    nonisolated private static func freeBytes(_ file: URL) -> Int64? {
+        (try? file.deletingLastPathComponent().resourceValues(forKeys: [.volumeAvailableCapacityKey]))?
+            .volumeAvailableCapacity.flatMap { $0 > 0 ? Int64($0) : nil }
     }
 
     nonisolated private static func put(_ sound: URL, into video: URL) async throws {

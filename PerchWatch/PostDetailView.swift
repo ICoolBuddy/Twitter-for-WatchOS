@@ -261,11 +261,12 @@ private struct SaveButton: View {
 private struct SaveStatus: View {
     let id: String
     @ObservedObject private var saved = SavedStore.shared
+    @ObservedObject private var progress = SavedProgress.shared
 
     var body: some View {
-        let paused = saved.progress[id]?.stage == .paused
+        let paused = progress.posts[id]?.stage == .paused
         Group {
-            if saved.saving.contains(id), saved.progress[id] != nil {
+            if saved.saving.contains(id), progress.posts[id] != nil {
                 SavedDownloadProgress(id: id)
             } else if paused {
                 VStack(spacing: 4) {
