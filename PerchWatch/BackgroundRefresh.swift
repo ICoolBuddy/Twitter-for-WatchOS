@@ -90,6 +90,10 @@ enum BackgroundRefresh {
         let faces = await ComplicationPublisher.installedKinds()
         var warm: [XTweet] = []
 
+        // First: it is one small request, and after two feeds on a slow link the time was up.
+        await checkNotifications(faces)
+        guard !Task.isCancelled else { return warm }
+
         if PerchSettings.isOn(PerchSettings.backgroundFeed) {
             let open = HomeKind(rawValue: UserDefaults.standard.string(forKey: PerchSettings.homeKind) ?? "")
                 ?? .forYou
@@ -105,22 +109,26 @@ enum BackgroundRefresh {
             guard !Task.isCancelled else { return warm }
         }
 
-        if PerchSettings.isOn(PerchSettings.checkNotifications), !app.sessionExpired {
-            let before = app.badge.notifications
-            let answered = await app.refreshBadge(force: true)
-            guard answered, !Task.isCancelled else { return warm }
-            await UnreadAlerts.update(unread: app.badge.notifications, account: app.activeAccountId)
-            // The list itself only when a face shows it and the count says it changed. This
-            // marks nothing as seen on X.
-            let account = app.activeAccountId
-            if faces.contains(ComplicationKind.notifications),
-               app.badge.notifications != before || !ComplicationPublisher.hasNotes,
-               let page = try? await app.client.notifications(.all, cursor: nil),
-               app.activeAccountId == account {     // the iPhone can switch it meanwhile
-                ComplicationPublisher.notificationsLoaded(page.notifications, publish: false)
-            }
-        }
         return warm
+    }
+
+    @MainActor
+    private static func checkNotifications(_ faces: Set<String>) async {
+        let app = AppModel.shared
+        guard PerchSettings.isOn(PerchSettings.checkNotifications), !app.sessionExpired else { return }
+        let before = app.badge.notifications
+        let answered = await app.refreshBadge(force: true)
+        guard answered, !Task.isCancelled else { return }
+        await UnreadAlerts.update(unread: app.badge.notifications, account: app.activeAccountId)
+        // The list itself only when a face shows it and the count says it changed. This
+        // marks nothing as seen on X.
+        let account = app.activeAccountId
+        if faces.contains(ComplicationKind.notifications),
+           app.badge.notifications != before || !ComplicationPublisher.hasNotes,
+           let page = try? await app.client.notifications(.all, cursor: nil),
+           app.activeAccountId == account {     // the iPhone can switch it meanwhile
+            ComplicationPublisher.notificationsLoaded(page.notifications, publish: false)
+        }
     }
 
     /// One feed's first page into its offline cache; its posts, or nil when that failed.

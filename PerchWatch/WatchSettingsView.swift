@@ -191,6 +191,7 @@ private struct NotificationSettings: View {
     @EnvironmentObject private var app: AppModel
     @AppStorage(PerchSettings.checkNotifications) private var checks = true
     @AppStorage(UnreadAlerts.enabledKey) private var alerts = false
+    @AppStorage(SavedAlerts.enabledKey) private var savedAlerts = true
     @State private var refused = false
 
     var body: some View {
@@ -214,6 +215,12 @@ private struct NotificationSettings: View {
                     Text("A tap on the wrist when there is something new. It can come late: watchOS decides when Perch may look.")
                 }
             }
+            Section {
+                Toggle("Saved videos", isOn: $savedAlerts)
+                    .accessibilityIdentifier("settings.savedAlerts")
+            } footer: {
+                Text("Tells you when a video has finished downloading while your wrist was down.")
+            }
         }
         .screenTitle("Notifications")
         .onChange(of: checks) { _, on in
@@ -228,6 +235,13 @@ private struct NotificationSettings: View {
                 app.forgetBadge()
                 UnreadAlerts.clear()
                 Task { await ComplicationPublisher.publish() }
+            }
+        }
+        .onChange(of: savedAlerts) { _, on in
+            guard on else { return }
+            Task {
+                refused = !(await UnreadAlerts.requestPermission())
+                if refused { savedAlerts = false }
             }
         }
         .onChange(of: alerts) { _, on in

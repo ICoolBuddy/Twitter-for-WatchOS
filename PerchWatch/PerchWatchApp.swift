@@ -80,6 +80,8 @@ struct PerchWatchApp: App {
             }
         }
         .onChange(of: scenePhase) { _, phase in
+            SavedBackground.appIsActive(phase == .active)
+            if phase != .active { SavedStore.shared.handOver() }
             switch phase {
             case .active:
                 BackgroundRefresh.scheduleSoon()
@@ -126,6 +128,10 @@ struct WatchRootView: View {
             if nav.path.last != .notifications { nav.path = [.notifications] }
             // Left open there, the list was already loaded: it has to be asked again.
             launchTarget.newNotifications.send()
+        }
+        if let id = launchTarget.openSavedPost {
+            launchTarget.openSavedPost = nil
+            nav.path = SavedStore.shared.isSaved(id) ? [.saved, .savedPost(id)] : [.saved]
         }
         if let feed = launchTarget.openFeed {
             launchTarget.openFeed = nil
@@ -258,6 +264,7 @@ struct WatchRootView: View {
         #endif
         .onChange(of: launchTarget.openNotifications, initial: true) { _, _ in openRequestedScreen() }
         .onChange(of: launchTarget.openFeed, initial: true) { _, _ in openRequestedScreen() }
+        .onChange(of: launchTarget.openSavedPost, initial: true) { _, _ in openRequestedScreen() }
         // Logout: do not restore the old stack when the next session appears.
         .onChange(of: app.canBrowse) { _, canBrowse in
             if !canBrowse {
@@ -335,6 +342,13 @@ final class LaunchTarget: ObservableObject {
     func showNotifications() {
         requests += 1
         openNotifications = true
+    }
+
+    /// The alert about a finished video was tapped.
+    @Published var openSavedPost: String?
+    func showSaved(_ id: String) {
+        requests += 1
+        openSavedPost = id
     }
 
     /// `perch://notifications`, `perch://feed/<forYou|following>[/<post id>]`.
@@ -923,6 +937,13 @@ final class PerchWatchDelegate: NSObject, WKApplicationDelegate {
                     let done = Once { delivery.setTaskCompletedWithSnapshot(false) }
                     delivery.expirationHandler = { Task { @MainActor in done.fire() } }
                     await WatchSync.shared.drainPending()
+                    done.fire()
+                }
+            } else if let transfer = task as? WKURLSessionRefreshBackgroundTask {
+                Task { @MainActor in
+                    let done = Once { transfer.setTaskCompletedWithSnapshot(false) }
+                    transfer.expirationHandler = { Task { @MainActor in done.fire() } }
+                    await SavedBackground.shared.wake()
                     done.fire()
                 }
             } else {

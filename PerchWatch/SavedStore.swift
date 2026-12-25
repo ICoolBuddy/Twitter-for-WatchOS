@@ -141,6 +141,8 @@ final class SavedStore: ObservableObject {
         guard !pending.isEmpty else { return }
         resuming = true
         waiting = Set(pending.map(\.id)).subtracting(saving)
+        // The system can only go on with a video whose size is known.
+        Task { for post in pending { await learnLengths(post) } }
         Task {
             defer { resuming = false; waiting = [] }
             for post in pending where isSaved(post.id) { await download(post).value }
@@ -178,9 +180,10 @@ final class SavedStore: ObservableObject {
 
     /// Half a video is only worth its room while it will be finished.
     private func forgetPartialVideos() {
-        let wanted = Set(items.filter { isIncomplete($0) && !isGivenUp($0) }.flatMap { fileNames($0) }
-            .map { partialVideo($0).lastPathComponent })
-        for name in (try? FileManager.default.contentsOfDirectory(atPath: partialFolder.path)) ?? [] where !wanted.contains(name) {
+        let videos = Set(items.filter { isIncomplete($0) && !isGivenUp($0) }.flatMap { fileNames($0) })
+        let wanted = Set(videos.map { partialVideo($0).lastPathComponent })
+        for name in (try? FileManager.default.contentsOfDirectory(atPath: partialFolder.path)) ?? []
+        where !wanted.contains(name) && !videos.contains(VideoPiece(fileName: name)?.video ?? "") {
             try? FileManager.default.removeItem(at: partialFolder.appendingPathComponent(name))
         }
     }
@@ -318,9 +321,9 @@ final class SavedStore: ObservableObject {
         SavedProgress.shared.posts[id] = nil
         for url in post.tweet.displayed.media.flatMap(\.mp4sToSave) { partial[url] = nil }
         for name in sounds.keys.filter({ $0.hasPrefix("video-" + id) }) { forgetSound(name) }
-        for name in fileNames(post) where name.hasPrefix("video-") {
-            try? FileManager.default.removeItem(at: partialVideo(name))
-        }
+        let videos = fileNames(post).filter { $0.hasPrefix("video-") }
+        for name in videos { try? FileManager.default.removeItem(at: partialVideo(name)) }
+        SavedBackground.shared.cancel(post: id, videos: videos)
         for name in fileNames(post) {
             try? FileManager.default.removeItem(at: directory.appendingPathComponent(name))
         }
@@ -336,6 +339,58 @@ final class SavedStore: ObservableObject {
         removedIDs.removeAll { $0 == tweet.id }
         persist()
         download(initial)
+        Task { await learnLengths(initial) }
+        if tweet.displayed.media.contains(where: { $0.type == .video }) { SavedAlerts.askOnce() }
+    }
+
+    // MARK: With the wrist down
+
+    /// The videos of a post that are not here yet.
+    private func missingVideos(_ post: SavedPost) -> [(name: String, url: URL)] {
+        let media = post.tweet.displayed.media
+        let first = media.firstIndex { $0.type != .photo }
+        return media.indices.compactMap { i in
+            guard media[i].type != .photo, post.file(at: i) == nil, let url = media[i].mp4sToSave.first else { return nil }
+            return (i == first ? "video-\(post.id).mp4" : "video-\(post.id)-\(i).mp4", url)
+        }
+    }
+
+    private func learnLengths(_ post: SavedPost) async {
+        for video in missingVideos(post) where videoLengths[video.url] == nil {
+            if let length = try? await Self.length(of: video.url) { videoLengths[video.url] = length }
+        }
+    }
+
+    /// Perch leaves the screen: the system goes on with what is not finished.
+    func handOver() {
+        var room = Limit.totalBytes - used
+        var jobs: [SavedBackground.Job] = []
+        for post in items where isIncomplete(post) && !isGivenUp(post) {
+            for video in missingVideos(post) {
+                guard let total = videoLengths[video.url], total > 0, total <= Limit.videoBytes, total <= room else { continue }
+                let done = Self.size(of: partialVideo(video.name))
+                if let free = Self.freeBytes(partialVideo(video.name)), free < total - done { continue }
+                guard done < total else { continue }
+                room -= total
+                jobs.append(SavedBackground.Job(post: post.id, video: video.name, url: video.url, done: done, total: total))
+            }
+        }
+        SavedBackground.shared.handOver(jobs)
+    }
+
+    /// Started by the system because pieces have arrived: a video that is all here is put together now.
+    func finishArrived() async {
+        readAgain()
+        guard !unread else { return }
+        let pieces = SavedBackground.pieces()
+        for post in items where isIncomplete(post) && !isGivenUp(post) {
+            let isDone = missingVideos(post).contains { video in
+                let done = Self.size(of: partialVideo(video.name))
+                return pieces.contains { $0.video == video.name
+                    && SavedBackground.isComplete(video.name, done: done, total: $0.total) }
+            }
+            if isDone { await download(post).value }
+        }
     }
 
     /// One download per post, which `remove` can stop. The number tells a post that was
@@ -348,6 +403,7 @@ final class SavedStore: ObservableObject {
         if let running = downloads[post.id] { return running.task }
         lastRun += 1
         let run = lastRun
+        let wasIncomplete = isIncomplete(post)
         setProgress(post.id, stage: .preparing)
         saving.insert(post.id)
         waiting.remove(post.id)
@@ -363,6 +419,10 @@ final class SavedStore: ObservableObject {
                                                                       countsFiles: p.countsFiles)
             } else {
                 SavedProgress.shared.posts[post.id] = nil
+            }
+            // Last: a new download may begin while this waits.
+            if wasIncomplete, SavedBackground.isAway, let now = byID[post.id] {
+                await SavedAlerts.ended(now, isComplete: !isIncomplete(now))
             }
         }
         downloads[post.id] = (run, task)
@@ -552,8 +612,13 @@ final class SavedStore: ObservableObject {
             setProgress(post, stage: .preparing, done: Self.size(of: partial), total: videoLengths[url])
             // Ask the size before pulling a 200 MB clip over a Bluetooth-relayed link.
             // No answer is not "unknown": it throws, and what is already here stays for the next try.
-            let length = try await Self.length(of: url)
-            videoLengths[url] = length
+            let length: Int64?
+            if let known = videoLengths[url], SavedBackground.isComplete(name, done: Self.size(of: partial), total: known) {
+                length = known
+            } else {
+                length = try await Self.length(of: url)
+                videoLengths[url] = length
+            }
             if let length {
                 if length > Limit.videoBytes { continue }
                 let used = (await usage()).total
@@ -561,9 +626,11 @@ final class SavedStore: ObservableObject {
                     note("video \(name): \(length) bytes, \(used) of \(Limit.totalBytes) used")
                     throw SaveError.noRoom
                 }
-                if let free = Self.freeBytes(partial), free < length - Self.size(of: partial) {
+                let here = Self.size(of: partial) + SavedBackground.pieces().filter { $0.video == name }.reduce(0) { $0 + $1.length }
+                if let free = Self.freeBytes(partial), free < length - here {
                     note("video \(name): \(length) bytes, \(free) free on the Watch")
                     try? FileManager.default.removeItem(at: partial)
+                    SavedBackground.shared.cancel(post: post, videos: [name])
                     throw SaveError.watchFull
                 }
             }
@@ -574,7 +641,7 @@ final class SavedStore: ObservableObject {
             }
             let temporary: URL
             do {
-                temporary = try await downloadVideo(url, total: length, to: partial, post: post, label: label)
+                temporary = try await downloadVideo(url, total: length, to: partial, name: name, post: post, label: label)
             } catch {
                 note("video \(name) failed: \(error.localizedDescription)")
                 // Hundreds of megabytes of a broken-off video must not keep a full Watch full.
@@ -606,9 +673,7 @@ final class SavedStore: ObservableObject {
 
     /// Not in `tmp`: the system may empty that while Perch is closed. Not in `PerchSaved` either: that
     /// holds only finished files.
-    private var partialFolder: URL {
-        directory.deletingLastPathComponent().appendingPathComponent("PerchPartial", isDirectory: true)
-    }
+    private var partialFolder: URL { SavedBackground.folder }
 
     private func partialVideo(_ name: String) -> URL {
         partialFolder.appendingPathComponent("partial-\(name)")
@@ -625,7 +690,8 @@ final class SavedStore: ObservableObject {
 
     /// X's CDN supports byte ranges. One request per MB, appended to a file that stays
     /// between tries: a dropped link, app suspension or wrist-down continues from here.
-    private func downloadVideo(_ url: URL, total: Int64?, to partial: URL,
+    /// What the system loaded meanwhile (`SavedBackground`) is put in instead of being loaded again.
+    private func downloadVideo(_ url: URL, total: Int64?, to partial: URL, name: String,
                                post: String, label: String) async throws -> URL {
         let fm = FileManager.default
         guard let total, total > 0 else {
@@ -647,7 +713,13 @@ final class SavedStore: ObservableObject {
             try? fm.removeItem(at: partial)
             done = 0
         }
-        setProgress(post, stage: .downloading, what: label, done: done, total: total)
+        /// With the pieces that wait further on for their turn.
+        func show(_ more: Int64 = 0) {
+            let ahead = SavedBackground.pieces().filter { $0.video == name && $0.total == total && $0.offset > done }
+                .reduce(Int64(0)) { $0 + $1.length }
+            setProgress(post, stage: .downloading, what: label, done: min(total, done + more + ahead), total: total)
+        }
+        show()
         if done == total { return partial }
         if !fm.fileExists(atPath: partial.path), !fm.createFile(atPath: partial.path, contents: nil) {
             throw URLError(.cannotCreateFile)
@@ -655,6 +727,25 @@ final class SavedStore: ObservableObject {
         var misses = 0
         while done < total {
             try Task.checkCancellation()
+            if let piece = SavedBackground.piece(of: name, at: done, total: total) {
+                do {
+                    try await Self.append(partialFolder.appendingPathComponent(piece.fileName), to: partial, at: done,
+                                          from: done - piece.offset)
+                } catch {
+                    // Unreadable: it would be tried for ever.
+                    SavedBackground.remove(piece)
+                    throw error
+                }
+                done = piece.end
+                SavedBackground.remove(piece)
+                show()
+                continue
+            }
+            if let received = await SavedBackground.shared.progress(of: name, at: done, total: total) {
+                show(received)
+                try await Task.sleep(nanoseconds: 1_000_000_000)
+                continue
+            }
             let end = min(total - 1, done + Self.videoChunk - 1)
             var request = URLRequest(url: url)
             request.cachePolicy = .reloadIgnoringLocalCacheData
@@ -683,7 +774,7 @@ final class SavedStore: ObservableObject {
                 }
                 try await Self.append(file, to: partial, at: done)
                 done += received
-                setProgress(post, stage: .downloading, what: label, done: done, total: total)
+                show()
             } else if status == 200 {
                 // Range ignored: the server sent the whole file.
                 let received = Self.size(of: file)
@@ -722,12 +813,14 @@ final class SavedStore: ObservableObject {
 
     /// Adds a loaded part, off the main thread. Only at the end of what is there: anything else
     /// would leave a hole or write over good bytes.
-    nonisolated private static func append(_ part: URL, to file: URL, at offset: Int64) async throws {
+    nonisolated private static func append(_ part: URL, to file: URL, at offset: Int64,
+                                           from start: Int64 = 0) async throws {
         let out = try FileHandle(forWritingTo: file)
         defer { try? out.close() }
         guard try out.seekToEnd() == UInt64(offset) else { throw URLError(.cannotWriteToFile) }
         let input = try FileHandle(forReadingFrom: part)
         defer { try? input.close() }
+        if start > 0 { try input.seek(toOffset: UInt64(start)) }
         while let chunk = try input.read(upToCount: 262_144), !chunk.isEmpty {
             try out.write(contentsOf: chunk)
         }
@@ -859,6 +952,15 @@ final class SavedStore: ObservableObject {
 
     /// Bytes in total and per post, read off the main thread.
     func usage() async -> (total: Int64, perPost: [String: Int64]) {
+        let result = await measure()
+        used = result.total
+        return result
+    }
+
+    /// As last measured, for a decision that cannot wait (`handOver`).
+    private var used: Int64 = 0
+
+    private func measure() async -> (total: Int64, perPost: [String: Int64]) {
         let files = items.map { post in
             (post.id, fileNames(post))
         }

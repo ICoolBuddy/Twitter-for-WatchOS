@@ -97,6 +97,11 @@ The iPhone logs in through x.com in a non-persistent web view, or from pasted co
 Saved videos load on the Watch in 1 MB ranges into `PerchPartial/partial-<name>` (Application Support; `tmp` may be emptied), which survives a broken link, a suspended app and a relaunch. Only an answer from X may discard it (another length, 416, a full Watch), never a missing
 answer. Progress lives in `SavedProgress`, not in `SavedStore`: it changes with every megabyte. Below 2,176 kbit/s an MP4 has poorer sound, `SoundTrack` puts the playlist's in.
 
+With the wrist down `SavedBackground` hands the rest to a background `URLSession` in pieces of 16 MB or more (`VideoPiece`, XKit, tested; the file name
+holds place and size). The 1 MB loop takes arrived pieces from `PerchPartial/` and loads itself whatever the system has not begun or lets stand. A piece whose
+answer is not exactly the range asked for is thrown away. `SavedAlerts` tells when a video ended while Perch was not on screen. Only a real Watch shows how
+fast watchOS does this: the notes begin with "background:" in the request log.
+
 Saved posts are copied one way, Watch to iPhone: `SavedSender` sends its list as a file (only when its digest changed), `SavedDownloads` then loads the pictures
 and videos from X itself (videos on Wi-Fi only), and `SavedCopyStore` asks the Watch only for the files X no longer has. The rules are in `SavedCopies` (XKit, tested): a post leaves the iPhone only when it was removed by hand, because a reinstalled Watch has an empty list. Simulators
 do not deliver files between the two, so the transfer itself can only be tested on real devices.

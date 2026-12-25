@@ -50,12 +50,59 @@ enum UnreadAlerts {
     }
 }
 
-/// Tapping the alert opens the notifications list.
+/// Says that a saved video is done, or why not, when that happens with the wrist down
+/// (owner, 2026-12-25).
+@MainActor
+enum SavedAlerts {
+    static let enabledKey = "perch.alerts.saved"
+    nonisolated static let prefix = "perch.saved."
+
+    /// On unless switched off.
+    static var isEnabled: Bool { UserDefaults.standard.object(forKey: enabledKey) as? Bool ?? true }
+
+    /// With the first video that is saved: watchOS shows its question only once.
+    static func askOnce() {
+        guard isEnabled else { return }
+        // The system's question would cover the screen in the simulator tests.
+        #if DEBUG
+        guard !PerchDebug.fixturesEnabled else { return }
+        #endif
+        Task { _ = await UnreadAlerts.requestPermission() }
+    }
+
+    /// A download has ended. One that only broke off goes on later and is no news.
+    static func ended(_ post: SavedPost, isComplete: Bool) async {
+        let tweet = post.tweet.displayed
+        guard isEnabled, tweet.media.contains(where: { $0.type == .video }), isComplete || post.problem != nil else { return }
+        let content = UNMutableNotificationContent()
+        content.title = isComplete ? "Video saved" : "Video not saved"
+        content.body = isComplete ? tweet.author.name : post.problem ?? ""
+        content.sound = .default
+        try? await UNUserNotificationCenter.current().add(
+            UNNotificationRequest(identifier: prefix + post.id, content: content, trigger: nil))
+    }
+}
+
+/// Tapping an alert opens what it is about.
 final class UnreadAlertsDelegate: NSObject, UNUserNotificationCenterDelegate {
     static let shared = UnreadAlertsDelegate()
 
+    /// For a while after the wrist goes down Perch is still the front app, and watchOS would then
+    /// show nothing without this.
+    func userNotificationCenter(_ center: UNUserNotificationCenter,
+                                willPresent notification: UNNotification) async -> UNNotificationPresentationOptions {
+        await MainActor.run { SavedBackground.isAway } ? [.banner, .list, .sound] : []
+    }
+
     func userNotificationCenter(_ center: UNUserNotificationCenter,
                                 didReceive response: UNNotificationResponse) async {
-        await MainActor.run { LaunchTarget.shared.showNotifications() }
+        let id = response.notification.request.identifier
+        await MainActor.run {
+            if id.hasPrefix(SavedAlerts.prefix) {
+                LaunchTarget.shared.showSaved(String(id.dropFirst(SavedAlerts.prefix.count)))
+            } else {
+                LaunchTarget.shared.showNotifications()
+            }
+        }
     }
 }
