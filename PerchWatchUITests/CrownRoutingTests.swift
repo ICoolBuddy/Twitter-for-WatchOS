@@ -1441,6 +1441,43 @@ final class CrownRoutingTests: XCTestCase {
         _ = closeViewer()
     }
 
+    /// SHOT19: the Saved list with a post that is loading, one that waits and one that is paused; a saved
+    /// video's own page, put into playlist 2 from there. Then the same list with large text.
+    func test79_savedProgress() {
+        guard Self.selected("SHOT19") else { return }
+        for (name, extra) in [("normal", []), ("large", ["-textScale", "1.6"])] as [(String, [String])] {
+            launch(extra: ["-PerchFixtureClips", "YES", "-PerchFixtureProgress", "YES"] + extra)
+            guard pushFromMenu("menu.saved", probe: "saved") else { XCTFail("Saved did not open"); return }
+            settle()
+            for page in 0..<5 {
+                shot("190-\(name)-list-\(page)")
+                nudge()
+                settle()
+            }
+        }
+        launch(extra: ["-PerchFixtureClips", "YES", "-PerchFixtureProgress", "YES"])
+        guard pushFromMenu("menu.saved", probe: "saved") else { XCTFail("Saved did not open"); return }
+        settle()
+        let text = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "label == 'Test video number 1'")).firstMatch
+        for _ in 0..<4 where !text.isHittable { nudge() }
+        text.tap()
+        guard probe("savedpost").waitForExistence(timeout: 10) else { XCTFail("the saved post did not open"); return }
+        settle()
+        shot("191-page")
+        let button = element("saved.playlist")
+        for _ in 0..<4 where !button.isHittable { nudge() }
+        shot("192-page-playlist")
+        let was = button.label
+        button.tap()
+        settle()
+        shot("193-playlists")
+        app.buttons.matching(NSPredicate(format: "label IN {'Add to 2', 'Remove from 2'}")).firstMatch.tap()
+        settle()
+        shot("194-after")
+        XCTAssertNotEqual(button.label, was, "the playlist did not change")
+    }
+
     /// SHOT16: a file that is no video: alone it says so, among others it is passed over.
     func test76_playlistBroken() {
         guard Self.selected("SHOT16"), openPlaylists(["-PerchFixtureBroken", "YES"]) else { return }

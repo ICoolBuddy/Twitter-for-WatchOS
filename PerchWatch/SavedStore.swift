@@ -9,6 +9,8 @@ struct DownloadProgress: Equatable {
     var what: String = ""
     var done: Int64 = 0
     var total: Int64? = nil
+    /// The sound comes in many small files: counted, not weighed.
+    var countsFiles = false
 
     /// nil when X gave no length: the bar moves without a fraction.
     var fraction: Double? {
@@ -18,11 +20,22 @@ struct DownloadProgress: Equatable {
     var left: Int64? { total.map { max(0, $0 - done) } }
     var title: String {
         switch stage {
-        case .preparing: return what.isEmpty ? "Preparing download" : "Checking \(what)"
+        case .preparing: return "Preparing download"
         case .downloading: return what.isEmpty ? "Downloading" : "Downloading \(what)"
         case .finishing: return "Finishing download"
         case .paused: return "Download paused"
         }
+    }
+    var percent: Int? { fraction.map { Int($0 * 100) } }
+    /// Beside the title: "240 MB left".
+    var amount: String {
+        if stage == .finishing { return "" }
+        if countsFiles { return percent.map { "\($0)%" } ?? "" }
+        if let left { return "\(Self.bytes(left)) left" }
+        return done > 0 ? Self.bytes(done) : ""
+    }
+    static func bytes(_ count: Int64) -> String {
+        ByteCountFormatter.string(fromByteCount: count, countStyle: .binary)
     }
 }
 
@@ -90,10 +103,11 @@ final class SavedStore: ObservableObject {
     static let waitingText = "Waiting to download"
 
     private func setProgress(_ id: String, stage: DownloadProgress.Stage, what: String = "",
-                             done: Int64 = 0, total: Int64? = nil) {
+                             done: Int64 = 0, total: Int64? = nil, countsFiles: Bool = false) {
         // The cancelled download of a removed post still runs to its end.
         guard isSaved(id), !Task.isCancelled else { return }
-        SavedProgress.shared.posts[id] = DownloadProgress(stage: stage, what: what, done: done, total: total)
+        SavedProgress.shared.posts[id] = DownloadProgress(stage: stage, what: what, done: done, total: total,
+                                                             countsFiles: countsFiles)
     }
     /// How many entries the index had when it was loaded. An empty in-memory list after
     /// a failed/corrupt load must never be written over a non-empty file.
@@ -345,7 +359,8 @@ final class SavedStore: ObservableObject {
             // "Paused" is for a download that goes on later. One that failed for a reason says the reason.
             if let now = byID[post.id], isIncomplete(now), now.problem == nil,
                let p = SavedProgress.shared.posts[post.id], p.done > 0 || p.total != nil {
-                SavedProgress.shared.posts[post.id] = DownloadProgress(stage: .paused, what: p.what, done: p.done, total: p.total)
+                SavedProgress.shared.posts[post.id] = DownloadProgress(stage: .paused, what: p.what, done: p.done, total: p.total,
+                                                                      countsFiles: p.countsFiles)
             } else {
                 SavedProgress.shared.posts[post.id] = nil
             }
@@ -384,7 +399,7 @@ final class SavedStore: ObservableObject {
         }
         // The feed's `_bigger` copy: the Saved rows show avatars at up to 88 px.
         if let avatar = t.author.avatarLargeURL ?? t.author.avatarURL {
-            setProgress(tweet.id, stage: .downloading, what: "avatar")
+            setProgress(tweet.id, stage: .preparing)
             if let name = await get({ try await fetch(avatar, as: "avatar-\(tweet.id).jpg") }) {
                 working.avatarFile = name
             }
@@ -401,13 +416,21 @@ final class SavedStore: ObservableObject {
         }
         var files: [String] = []
         let firstVideo = t.media.firstIndex { $0.type != .photo }
+        /// "photo 2 of 4", or "photo" when it is the only one.
+        func called(_ index: Int) -> String {
+            let type = t.media[index].type
+            let word = type == .photo ? "photo" : type == .gif ? "GIF" : "video"
+            let same = t.media.indices.filter { t.media[$0].type == type }
+            guard same.count > 1, let place = same.firstIndex(of: index) else { return word }
+            return "\(word) \(place + 1) of \(same.count)"
+        }
         for (index, media) in t.media.enumerated() {
             if Task.isCancelled { break }
             if media.type == .photo {
-                setProgress(tweet.id, stage: .downloading, what: "photo")
+                setProgress(tweet.id, stage: .downloading, what: called(index))
                 files.append(await get { try await fetchPhoto(media, as: "img-\(tweet.id)-\(index).jpg") } ?? "")
             } else if index != firstVideo {
-                let name = await get { try await fetchVideo(media, as: "video-\(tweet.id)-\(index).mp4", post: tweet.id) }
+                let name = await get { try await fetchVideo(media, as: "video-\(tweet.id)-\(index).mp4", post: tweet.id, label: called(index)) }
                 files.append(name ?? "")
                 if name != nil {
                     setProgress(tweet.id, stage: .finishing)
@@ -416,7 +439,7 @@ final class SavedStore: ObservableObject {
             } else {
                 files.append("")
                 if working.videoFile == nil,
-                   let name = await get({ try await fetchVideo(media, as: "video-\(tweet.id).mp4", post: tweet.id) }) {
+                   let name = await get({ try await fetchVideo(media, as: "video-\(tweet.id).mp4", post: tweet.id, label: called(index)) }) {
                     working.videoFile = name
                 }
                 // A still for the row. Generating one from the file is not possible on
@@ -515,7 +538,7 @@ final class SavedStore: ObservableObject {
     /// the streaming playlist's best too); the others get the playlist's sound put in.
     /// Downloads go in 1 MB ranges into a file kept between tries:
     /// a dropped link or a wrist-down resumes instead of pulling tens of megabytes again.
-    private func fetchVideo(_ media: XMedia, as name: String, post: String) async throws -> String {
+    private func fetchVideo(_ media: XMedia, as name: String, post: String, label: String) async throws -> String {
         if FileManager.default.fileExists(atPath: directory.appendingPathComponent(name).path) { return name }
         var urls = media.mp4sToSave
         if urls.isEmpty, let other = media.playbackURL(maxBitrate: 0) { urls = [other] }
@@ -525,9 +548,8 @@ final class SavedStore: ObservableObject {
         // 1.1.16 and before kept it where the system may empty the folder.
         let old = FileManager.default.temporaryDirectory.appendingPathComponent(partial.lastPathComponent)
         if !FileManager.default.fileExists(atPath: partial.path) { try? FileManager.default.moveItem(at: old, to: partial) }
-        let label = media.type == .gif ? "GIF" : "video"
         for url in urls {
-            setProgress(post, stage: .preparing, what: "\(label) size", done: Self.size(of: partial), total: videoLengths[url])
+            setProgress(post, stage: .preparing, done: Self.size(of: partial), total: videoLengths[url])
             // Ask the size before pulling a 200 MB clip over a Bluetooth-relayed link.
             // No answer is not "unknown": it throws, and what is already here stays for the next try.
             let length = try await Self.length(of: url)
@@ -548,7 +570,7 @@ final class SavedStore: ObservableObject {
             var sound: URL? = nil
             if media.type == .video, !media.hasBestSound(url) {
                 setProgress(post, stage: .downloading, what: "sound")
-                sound = try await fetchSound(of: media, as: name)
+                sound = try await fetchSound(of: media, as: name, post: post)
             }
             let temporary: URL
             do {
@@ -737,7 +759,7 @@ final class SavedStore: ObservableObject {
 
     /// X's best sound as one file, or nil when the video's own will do: a GIF, an older video without a
     /// separate one, or one that keeps failing.
-    private func fetchSound(of media: XMedia, as name: String) async throws -> URL? {
+    private func fetchSound(of media: XMedia, as name: String, post: String) async throws -> URL? {
         guard media.type == .video, let stream = media.streamURL,
               soundFailures[name, default: 0] < Limit.soundAttempts else { return nil }
         do {
@@ -754,6 +776,8 @@ final class SavedStore: ObservableObject {
             }
             while let sound = sounds[name], sound.done < sound.parts.count {
                 try Task.checkCancellation()
+                setProgress(post, stage: .downloading, what: "sound", done: Int64(sound.done),
+                            total: Int64(sound.parts.count), countsFiles: true)
                 let next = Array(sound.parts[sound.done..<min(sound.done + 6, sound.parts.count)])
                 try await Self.append(next, to: sound.file)
                 sounds[name]?.done += next.count
@@ -873,6 +897,14 @@ final class SavedStore: ObservableObject {
     /// `-PerchFixtureClips YES`: the test clips as saved videos.
     func debugSave(_ posts: [SavedPost]) {
         items = posts + items.filter { old in !posts.contains { $0.id == old.id } }
+        guard UserDefaults.standard.bool(forKey: "PerchFixtureProgress"), posts.count >= 3 else { return }
+        let mb: Int64 = 1024 * 1024
+        saving = [posts[0].id]
+        waiting = [posts[1].id]
+        SavedProgress.shared.posts = [
+            posts[0].id: DownloadProgress(stage: .downloading, what: "video", done: 60 * mb, total: 300 * mb),
+            posts[2].id: DownloadProgress(stage: .paused, what: "video", done: 1_300 * mb, total: 2_100 * mb),
+        ]
     }
     #endif
 

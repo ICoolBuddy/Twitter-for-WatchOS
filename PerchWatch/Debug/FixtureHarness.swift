@@ -41,6 +41,7 @@ enum FixtureHarness {
 
     /// `-PerchFixtureClips YES`: three saved videos, wide, tall (silent) and square, 4 s each,
     /// with a circle in them: an oval means the player stretched the picture.
+    /// `-PerchFixtureProgress YES`: the first is loading, the second waits, the third is paused.
     private static func saveClips() {
         let store = SavedStore.shared
         let sizes = [(640, 360), (360, 640), (480, 480)]

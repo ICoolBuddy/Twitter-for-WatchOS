@@ -219,6 +219,8 @@ struct MediaThumb: View {
     var maxHeight: CGFloat? = nil
     /// A locally saved copy of this media, preferred over the network.
     var localURL: URL? = nil
+    /// How much room the saved video takes, beside its length.
+    var size: String? = nil
 
     private var ratio: CGFloat {
         #if os(watchOS)
@@ -230,6 +232,11 @@ struct MediaThumb: View {
 
     /// "0:34" on a video, "GIF" on a GIF: they looked the same.
     private var length: String? {
+        let parts = [ownLength, media.type == .photo ? nil : size].compactMap { $0 }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+
+    private var ownLength: String? {
         if media.type == .gif { return "GIF" }
         guard media.type == .video, let seconds = media.duration, seconds > 0 else { return nil }
         let s = Int(seconds.rounded())

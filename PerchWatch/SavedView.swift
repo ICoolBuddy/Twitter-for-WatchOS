@@ -7,7 +7,7 @@ import XKit
 struct SavedView: View {
     @ObservedObject private var store = SavedStore.shared
     @State private var used: Int64 = 0
-    /// Bytes per post, filled only while the list is sorted by size.
+    /// Bytes per post.
     @State private var sizes: [String: Int64] = [:]
     @State private var largestFirst = false
     /// A saved video opened from its tile, in the viewer the timeline uses.
@@ -70,7 +70,7 @@ struct SavedView: View {
                 ForEach(shown) { post in
                     SavedRow(post: post, downloading: store.saving.contains(post.id),
                              onOpenMedia: { openMedia(post) },
-                             size: largestFirst ? sizes[post.id].map(size) : nil)
+                             size: sizes[post.id].map(size), showsSize: largestFirst)
                     PostSeparator()
                 }
             }
@@ -114,12 +114,17 @@ private struct SavedRow: View {
     let onOpenMedia: () -> Void
     private var store: SavedStore { .shared }
     var size: String? = nil
+    /// Sorted by size: also for a post without a video, whose picture has no label.
+    var showsSize = false
 
     @AppStorage(PerchSettings.textScale) private var storedScale = 1.0
     @AppStorage(PerchSettings.boldText) private var boldText = false
     @AppStorage(PerchSettings.photos) private var photosRaw = PhotoStyle.large.rawValue
 
     private var tweet: XTweet { post.tweet.displayed }
+    private var isPhoto: Bool { (tweet.media.first?.type ?? .photo) == .photo }
+    /// Before that the size is that of the picture and the avatar only.
+    private var isComplete: Bool { !downloading && store.problemText(post) == nil }
 
     /// Same scale as the feed, so a saved post reads like the post it was saved from.
     private var textScale: CGFloat {
@@ -162,7 +167,8 @@ private struct SavedRow: View {
                     let thumb = MediaThumb(media: media,
                                            extraCount: tweet.media.count - 1,
                                            maxHeight: photosRaw == PhotoStyle.small.rawValue ? PhotoStyle.smallHeight : nil,
-                                           localURL: SavedStore.shared.localPhoto(tweetID: tweet.id, index: 0))
+                                           localURL: SavedStore.shared.localPhoto(tweetID: tweet.id, index: 0),
+                                           size: isComplete ? size : nil)
                     if media.type == .photo {
                         NavigationLink(value: Route.savedPost(post.id)) { thumb }
                             .buttonStyle(.swipeSafe)
@@ -185,41 +191,36 @@ private struct SavedRow: View {
                 .buttonStyle(.swipeSafe)
             }
 
-            if let size {
+            if showsSize, let size, isPhoto || !isComplete || photosRaw == PhotoStyle.hidden.rawValue {
                 Text(size)
                     .font(.system(size: 11).monospacedDigit())
                     .foregroundStyle(.secondary)
             }
-            if downloading {
-                LoadingArc(size: 14)
-            } else if store.waiting.contains(post.id) {
-                Text(SavedStore.waitingText)
-                    .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
-            } else if let problem = store.problemText(post) {
-                Label(problem, systemImage: "exclamationmark.triangle")
-                    .font(.system(size: 11))
-                    .foregroundStyle(.orange)
-            }
+            SavedStatus(id: post.id, saving: downloading, waiting: store.waiting.contains(post.id),
+                        problem: downloading ? nil : store.problemText(post))
         }
         .padding(.vertical, 8)
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
-/// Download status for an opened saved post: a bar, what it is doing and how much is left.
+/// Download status of a saved post: a bar, what it is doing and how much is left.
 struct SavedDownloadProgress: View {
     let id: String
     @ObservedObject private var progress = SavedProgress.shared
     @AppStorage(PerchSettings.accent) private var accentRaw = AccentChoice.blue.rawValue
+    @AppStorage(PerchSettings.textScale) private var storedScale = 1.0
 
-    private static func spoken(_ p: DownloadProgress) -> String {
-        guard let fraction = p.fraction, let left = p.left else { return p.done > 0 ? bytes(p.done) : "" }
-        return "\(Int(fraction * 100)) percent, \(bytes(left)) left"
+    private func title(_ p: DownloadProgress) -> some View {
+        Text(p.title)
+            .font(.system(size: 14 * CGFloat(storedScale), weight: .semibold))
+            .foregroundStyle(p.stage == .paused ? Color.orange : Color.white)
     }
 
-    private static func bytes(_ count: Int64) -> String {
-        ByteCountFormatter.string(fromByteCount: count, countStyle: .binary)
+    private func amount(_ p: DownloadProgress) -> some View {
+        Text(p.amount)
+            .font(.system(size: 14 * CGFloat(storedScale)).monospacedDigit())
+            .foregroundStyle(.secondary)
     }
 
     var body: some View {
@@ -229,34 +230,24 @@ struct SavedDownloadProgress: View {
             VStack(alignment: .leading, spacing: 4) {
                 // Without a known size the bar runs, but not while nothing is loading.
                 DownloadBar(fraction: p.stage == .paused ? (p.fraction ?? 0) : p.fraction, color: color)
-                HStack(alignment: .firstTextBaseline, spacing: 4) {
-                    Text(p.title)
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(p.stage == .paused ? .orange : .secondary)
-                        .lineLimit(1)
-                    Spacer(minLength: 2)
-                    if let left = p.left {
-                        Text("\(Self.bytes(left)) left")
-                            .font(.system(size: 11).monospacedDigit())
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                    } else if p.done > 0 {
-                        Text("\(Self.bytes(p.done))")
-                            .font(.system(size: 11).monospacedDigit())
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
+                // Side by side when they fit, below each other when the text is large.
+                ViewThatFits(in: .horizontal) {
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        title(p)
+                        Spacer(minLength: 2)
+                        amount(p)
                     }
-                }
-                if let total = p.total, total > 0 {
-                    Text("\(Self.bytes(p.done)) of \(Self.bytes(total))")
-                        .font(.system(size: 10).monospacedDigit())
-                        .foregroundStyle(.tertiary)
+                    .lineLimit(1)
+                    VStack(alignment: .leading, spacing: 1) {
+                        title(p)
+                        if !p.amount.isEmpty { amount(p) }
+                    }
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(p.title)
-            .accessibilityValue(Self.spoken(p))
+            .accessibilityValue(p.countsFiles ? "" : p.amount)
         }
     }
 }
@@ -293,29 +284,32 @@ private struct DownloadBar: View {
     }
 }
 
-/// How the download of an opened saved post goes. On its own, so that only these lines are drawn
-/// again with every megabyte.
-private struct SavedDetailStatus: View {
+/// How the download of a saved post goes, in the list and on its own page. A view by itself, so
+/// that only these lines are drawn again with every megabyte.
+private struct SavedStatus: View {
     let id: String
     let saving: Bool
     let waiting: Bool
     let problem: String?
     @ObservedObject private var progress = SavedProgress.shared
+    @AppStorage(PerchSettings.textScale) private var storedScale = 1.0
 
     var body: some View {
+        status.font(.system(size: 13 * CGFloat(storedScale)))
+    }
+
+    @ViewBuilder
+    private var status: some View {
         if waiting {
             Label(SavedStore.waitingText, systemImage: "clock")
-                .font(.system(size: 12))
                 .foregroundStyle(.secondary)
         } else if progress.posts[id] != nil {
             SavedDownloadProgress(id: id)
         } else if saving {
             Label("Downloading", systemImage: "arrow.down.circle")
-                .font(.system(size: 12))
                 .foregroundStyle(.secondary)
         } else if let problem {
             Label(problem, systemImage: "exclamationmark.triangle")
-                .font(.system(size: 12))
                 .foregroundStyle(.orange)
         }
     }
@@ -378,6 +372,9 @@ struct SavedDetailView: View {
                     .buttonStyle(.swipeSafe)
                     .accessibilityLabel(media.type == .photo ? (media.altText ?? "Open photo")
                         : (media.type == .gif ? "Play saved GIF" : "Play saved video"))
+                    if media.type == .video {
+                        PlaylistButton(clipID: PlaylistStore.clipID(post: id, index: index))
+                    }
                 }
             }
 
@@ -387,7 +384,7 @@ struct SavedDetailView: View {
 
             let saving = store.saving.contains(id)
             let waiting = store.waiting.contains(id)
-            SavedDetailStatus(id: id, saving: saving, waiting: waiting, problem: saving ? nil : store.problemText(post))
+            SavedStatus(id: id, saving: saving, waiting: waiting, problem: saving ? nil : store.problemText(post))
             if !saving, !waiting, store.problemText(post) != nil {
                 Button { store.retry(id) } label: {
                     Label("Retry download", systemImage: "arrow.clockwise").glassWideButton()

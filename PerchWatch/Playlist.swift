@@ -62,14 +62,18 @@ final class PlaylistStore: ObservableObject {
         places = Self.names.indices.map { left.indices.contains($0) ? left[$0] : nil }
     }
 
-    func toggle(_ id: String) {
-        guard let index = lists[current].firstIndex(of: id) else {
-            lists[current].append(id)
+    /// In the playlist on screen, or in `list`: at its end, or out of it.
+    func toggle(_ id: String, list: Int? = nil) {
+        let list = list ?? current
+        guard let index = lists[list].firstIndex(of: id) else {
+            lists[list].append(id)
             return
         }
-        lists[current].remove(at: index)
-        if places[current]?.clip == id { places[current] = nil }
+        lists[list].remove(at: index)
+        if places[list]?.clip == id { places[list] = nil }
     }
+
+    static func clipID(post: String, index: Int) -> String { "\(post)/\(index)" }
 
     /// Every saved video whose file is here. GIFs are silent and stay out.
     static func available() -> [PlaylistClip] {
@@ -78,8 +82,37 @@ final class PlaylistStore: ObservableObject {
             return tweet.media.enumerated().compactMap { index, media in
                 guard media.type == .video,
                       let copy = SavedStore.shared.savedCopy(tweetID: post.id, index: index) else { return nil }
-                return PlaylistClip(id: "\(post.id)/\(index)", file: copy.file, poster: copy.poster,
+                return PlaylistClip(id: clipID(post: post.id, index: index), file: copy.file, poster: copy.poster,
                                     author: tweet.author.name, text: tweet.text, media: media)
+            }
+        }
+    }
+}
+
+/// Under a saved video on its own page: which playlists it is in, and a way into the others.
+struct PlaylistButton: View {
+    let clipID: String
+    @ObservedObject private var playlist = PlaylistStore.shared
+    @State private var asks = false
+
+    private var isIn: [Int] { playlist.lists.indices.filter { playlist.lists[$0].contains(clipID) } }
+
+    var body: some View {
+        let isIn = isIn
+        let names = isIn.map { PlaylistStore.names[$0] }.joined(separator: ", ")
+        Button(action: SwipeGuard.run { asks = true }) {
+            Label(isIn.isEmpty ? "Add to playlist" : "In playlist \(names)", systemImage: "text.badge.plus")
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+                .glassWideButton()
+        }
+        .buttonStyle(.swipeSafe)
+        .accessibilityIdentifier("saved.playlist")
+        .confirmationDialog("Playlists", isPresented: $asks, titleVisibility: .visible) {
+            ForEach(PlaylistStore.names.indices, id: \.self) { index in
+                Button(isIn.contains(index) ? "Remove from \(PlaylistStore.names[index])" : "Add to \(PlaylistStore.names[index])") {
+                    playlist.toggle(clipID, list: index)
+                }
             }
         }
     }
