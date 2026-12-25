@@ -1,6 +1,7 @@
 import Foundation
 import UserNotifications
 import WatchKit
+import XKit
 
 /// An optional local alert when the unread count rises during a background refresh. X has
 /// no push for other apps and Perch has no server, so this is as soon as watchOS wakes the

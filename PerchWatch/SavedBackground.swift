@@ -53,7 +53,8 @@ final class SavedBackground: NSObject, URLSessionDownloadDelegate {
         handingOver = true
         let finished = DispatchSemaphore(value: 0)
         ProcessInfo.processInfo.performExpiringActivity(withReason: "Saved videos go on") { expired in
-            if !expired { _ = finished.wait(timeout: .now() + 10) }
+            // Called a second time, on another thread, when the time is up early.
+            if expired { finished.signal() } else { _ = finished.wait(timeout: .now() + 10) }
         }
         Task {
             defer { handingOver = false; finished.signal() }

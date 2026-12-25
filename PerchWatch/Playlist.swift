@@ -98,10 +98,10 @@ struct PlaylistButton: View {
     private var isIn: [Int] { playlist.lists.indices.filter { playlist.lists[$0].contains(clipID) } }
 
     var body: some View {
-        let isIn = isIn
-        let names = isIn.map { PlaylistStore.names[$0] }.joined(separator: ", ")
+        let mine = isIn
+        let names = mine.map { PlaylistStore.names[$0] }.joined(separator: ", ")
         Button(action: SwipeGuard.run { asks = true }) {
-            Label(isIn.isEmpty ? "Add to playlist" : "In playlist \(names)", systemImage: "text.badge.plus")
+            Label(mine.isEmpty ? "Add to playlist" : "In playlist \(names)", systemImage: "text.badge.plus")
                 .lineLimit(1)
                 .minimumScaleFactor(0.8)
                 .glassWideButton()
@@ -110,7 +110,7 @@ struct PlaylistButton: View {
         .accessibilityIdentifier("saved.playlist")
         .confirmationDialog("Playlists", isPresented: $asks, titleVisibility: .visible) {
             ForEach(PlaylistStore.names.indices, id: \.self) { index in
-                Button(isIn.contains(index) ? "Remove from \(PlaylistStore.names[index])" : "Add to \(PlaylistStore.names[index])") {
+                Button(mine.contains(index) ? "Remove from \(PlaylistStore.names[index])" : "Add to \(PlaylistStore.names[index])") {
                     playlist.toggle(clipID, list: index)
                 }
             }
