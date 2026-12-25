@@ -85,6 +85,10 @@ final class SavedStore: ObservableObject {
     private var byID: [String: SavedPost] = [:]
     /// Ids whose attachments are still downloading.
     @Published private(set) var saving: Set<String> = []
+    /// Their turn comes: one post is loaded at a time. They looked as if they had failed.
+    @Published private(set) var waiting: Set<String> = []
+    static let waitingText = "Waiting to download"
+
     private func setProgress(_ id: String, stage: DownloadProgress.Stage, what: String = "",
                              done: Int64 = 0, total: Int64? = nil) {
         // The cancelled download of a removed post still runs to its end.
@@ -122,8 +126,9 @@ final class SavedStore: ObservableObject {
         let pending = items.filter { (isIncomplete($0) || needsPoster($0)) && !isGivenUp($0) }
         guard !pending.isEmpty else { return }
         resuming = true
+        waiting = Set(pending.map(\.id)).subtracting(saving)
         Task {
-            defer { resuming = false }
+            defer { resuming = false; waiting = [] }
             for post in pending where isSaved(post.id) { await download(post).value }
         }
     }
@@ -131,9 +136,10 @@ final class SavedStore: ObservableObject {
     /// Names whose files are gone are dropped once per launch, so that they are fetched
     /// again: such a post showed grey boxes with no way to repair it.
     private func forgetMissingFiles() {
-        guard !checkedFiles, !items.isEmpty,
+        guard !checkedFiles, !unread, !items.isEmpty,
               let names = try? FileManager.default.contentsOfDirectory(atPath: directory.path) else { return }
         checkedFiles = true
+        forgetPartialVideos()
         let present = Set(names)
         func isGone(_ name: String?) -> Bool {
             guard let name, !name.isEmpty else { return false }
@@ -155,6 +161,15 @@ final class SavedStore: ObservableObject {
     }
 
     private var checkedFiles = false
+
+    /// Half a video is only worth its room while it will be finished.
+    private func forgetPartialVideos() {
+        let wanted = Set(items.filter { isIncomplete($0) && !isGivenUp($0) }.flatMap { fileNames($0) }
+            .map { partialVideo($0).lastPathComponent })
+        for name in (try? FileManager.default.contentsOfDirectory(atPath: partialFolder.path)) ?? [] where !wanted.contains(name) {
+            try? FileManager.default.removeItem(at: partialFolder.appendingPathComponent(name))
+        }
+    }
 
     /// What is missing, in words: a dropped connection used to say nothing at all.
     func problemText(_ post: SavedPost) -> String? {
@@ -285,6 +300,7 @@ final class SavedStore: ObservableObject {
         // Its download stops too: the link is shared with the feed.
         downloads.removeValue(forKey: id)?.task.cancel()
         saving.remove(id)
+        waiting.remove(id)
         SavedProgress.shared.posts[id] = nil
         for url in post.tweet.displayed.media.flatMap(\.mp4sToSave) { partial[url] = nil }
         for name in sounds.keys.filter({ $0.hasPrefix("video-" + id) }) { forgetSound(name) }
@@ -320,6 +336,7 @@ final class SavedStore: ObservableObject {
         let run = lastRun
         setProgress(post.id, stage: .preparing)
         saving.insert(post.id)
+        waiting.remove(post.id)
         let task = Task {
             await downloadNow(post)
             guard downloads[post.id]?.run == run else { return }
@@ -503,13 +520,18 @@ final class SavedStore: ObservableObject {
         var urls = media.mp4sToSave
         if urls.isEmpty, let other = media.playbackURL(maxBitrate: 0) { urls = [other] }
         guard !urls.isEmpty else { throw SaveError.http(404) }
+        try FileManager.default.createDirectory(at: partialFolder, withIntermediateDirectories: true)
         let partial = partialVideo(name)
+        // 1.1.16 and before kept it where the system may empty the folder.
+        let old = FileManager.default.temporaryDirectory.appendingPathComponent(partial.lastPathComponent)
+        if !FileManager.default.fileExists(atPath: partial.path) { try? FileManager.default.moveItem(at: old, to: partial) }
         let label = media.type == .gif ? "GIF" : "video"
         for url in urls {
-            setProgress(post, stage: .preparing, what: "\(label) size", done: Self.size(of: partial))
+            setProgress(post, stage: .preparing, what: "\(label) size", done: Self.size(of: partial), total: videoLengths[url])
             // Ask the size before pulling a 200 MB clip over a Bluetooth-relayed link.
             // No answer is not "unknown": it throws, and what is already here stays for the next try.
             let length = try await Self.length(of: url)
+            videoLengths[url] = length
             if let length {
                 if length > Limit.videoBytes { continue }
                 let used = (await usage()).total
@@ -560,9 +582,22 @@ final class SavedStore: ObservableObject {
         throw SaveError.tooBig
     }
 
-    private func partialVideo(_ name: String) -> URL {
-        FileManager.default.temporaryDirectory.appendingPathComponent("partial-\(name)")
+    /// Not in `tmp`: the system may empty that while Perch is closed. Not in `PerchSaved` either: that
+    /// holds only finished files.
+    private var partialFolder: URL {
+        directory.deletingLastPathComponent().appendingPathComponent("PerchPartial", isDirectory: true)
     }
+
+    private func partialVideo(_ name: String) -> URL {
+        partialFolder.appendingPathComponent("partial-\(name)")
+    }
+
+    /// The last known sizes, to show how much is left while X is asked again.
+    private var videoLengths: [URL: Int64] = [:]
+
+    /// A link that broke for a moment. No connection at all is not one: the next start goes on.
+    nonisolated private static let passing: Set<URLError.Code> = [
+        .timedOut, .networkConnectionLost, .cannotConnectToHost, .cannotFindHost, .dnsLookupFailed, .secureConnectionFailed]
 
     nonisolated private static let videoChunk: Int64 = 1024 * 1024
 
@@ -595,13 +630,23 @@ final class SavedStore: ObservableObject {
         if !fm.fileExists(atPath: partial.path), !fm.createFile(atPath: partial.path, contents: nil) {
             throw URLError(.cannotCreateFile)
         }
+        var misses = 0
         while done < total {
             try Task.checkCancellation()
             let end = min(total - 1, done + Self.videoChunk - 1)
             var request = URLRequest(url: url)
             request.cachePolicy = .reloadIgnoringLocalCacheData
             request.setValue("bytes=\(done)-\(end)", forHTTPHeaderField: "Range")
-            let (file, response) = try await URLSession.shared.download(for: request)
+            let file: URL, response: URLResponse
+            do {
+                (file, response) = try await URLSession.shared.download(for: request)
+                misses = 0
+            } catch let error as URLError where misses < 3 && Self.passing.contains(error.code) {
+                // One lost megabyte ended the whole download until the next wrist raise.
+                misses += 1
+                try await Task.sleep(nanoseconds: UInt64(misses) * 1_000_000_000)
+                continue
+            }
             defer { try? fm.removeItem(at: file) }
             let http = response as? HTTPURLResponse
             let status = http?.statusCode ?? 0

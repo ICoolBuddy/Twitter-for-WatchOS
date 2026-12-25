@@ -21,7 +21,8 @@ final class ContentRangeTests: XCTestCase {
     }
 
     func testRefusesTheRest() {
-        for header in [nil, "", "bytes", "bytes */100", "bytes 5-4/100", "bytes 0-100/100", "bytes -5-9/100", "items 0-9/100", "bytes 0-9"] {
+        for header in [nil, "", "bytes", "bytes */100", "bytes 5-4/100", "bytes 0-100/100", "bytes -5-9/100", "items 0-9/100", "bytes 0-9",
+                       "bytes 0-9223372036854775807/*"] {
             XCTAssertNil(ContentRange(header), header ?? "nil")
         }
     }

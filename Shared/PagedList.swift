@@ -108,13 +108,18 @@ final class PagedList<Item: Identifiable & Hashable>: ObservableObject {
     private var deletions: AnyCancellable?
 
     private func dropDeleted() {
-        func kept(_ item: Item) -> Item? {
+        let left = withoutDeleted(items)
+        if left != items { items = left }
+        waiting = withoutDeleted(waiting)
+    }
+
+    /// Everything that comes in goes through this, from the disk and from X: `skip` can only drop a
+    /// whole conversation, and one with a live post left brought the deleted one back.
+    private func withoutDeleted(_ rows: [Item]) -> [Item] {
+        rows.compactMap { (item: Item) -> Item? in
             guard let row = item as? TimelineItem else { return item }
             return row.withoutDeleted as? Item
         }
-        let left = items.compactMap(kept)
-        if left != items { items = left }
-        waiting = waiting.compactMap(kept)
     }
 
     var isEmpty: Bool { items.isEmpty }
@@ -144,7 +149,7 @@ final class PagedList<Item: Identifiable & Hashable>: ObservableObject {
         if let expected, expected != configuration { return }
         guard items.isEmpty else { return }
         if !cached.isEmpty, lastUpdated == nil { lastUpdated = savedAt }
-        let usable = cached.filter { skip?($0) != true }
+        let usable = withoutDeleted(cached).filter { skip?($0) != true }
         items = usable
         if !usable.isEmpty {
             onPage?(Array(usable.prefix(8)))
@@ -197,7 +202,7 @@ final class PagedList<Item: Identifiable & Hashable>: ObservableObject {
             let page = try await fetch(nil)
             try Task.checkCancellation()
             guard gen == generation else { return }
-            let fresh = dedupe(page.items).filter { skip?($0) != true }
+            let fresh = dedupe(withoutDeleted(page.items)).filter { skip?($0) != true }
             // Merging over a list that already pages from its own cursor keeps
             // that cursor: the fresh page's bottom cursor points just below the
             // *new* posts, so paging from it would only return posts that are
@@ -264,7 +269,7 @@ final class PagedList<Item: Identifiable & Hashable>: ObservableObject {
             let page = try await topFetch(top)
             try Task.checkCancellation()
             guard gen == generation else { return }
-            let fresh = dedupe(page.items + waiting).filter { skip?($0) != true }
+            let fresh = dedupe(withoutDeleted(page.items) + waiting).filter { skip?($0) != true }
             let known = Set((items + waiting).map(\.id))
             lastAdded = fresh.filter { !known.contains($0.id) && alreadySeen?($0) != true }.count
             if holdsNewer?() == true {
@@ -308,7 +313,9 @@ final class PagedList<Item: Identifiable & Hashable>: ObservableObject {
                 added.append(item)
             }
         }
-        if !added.isEmpty { result.insert(contentsOf: added, at: 0) }
+        // A pinned post stays on top of the new ones.
+        let pinned = result.prefix { ($0 as? TimelineItem)?.tweets.first?.isPinned == true }.count
+        if !added.isEmpty { result.insert(contentsOf: added, at: pinned) }
         return result
     }
 
@@ -396,7 +403,7 @@ final class PagedList<Item: Identifiable & Hashable>: ObservableObject {
                 for (i, item) in items.enumerated() { index[item.id] = i }
                 var current = items
                 var fresh: [Item] = []
-                for item in page.items where skip?(item) != true {
+                for item in withoutDeleted(page.items) where skip?(item) != true {
                     // A row we already show (e.g. a conversation that grew) is refreshed
                     // in place instead of being skipped as a duplicate.
                     if let i = index[item.id] { current[i] = item } else { fresh.append(item) }
@@ -405,7 +412,7 @@ final class PagedList<Item: Identifiable & Hashable>: ObservableObject {
                     // Over the stored rows, so what was un-marked elsewhere leaves here too.
                     let head = Array(current[...end])
                     let above = Set(head.map(\.id))
-                    let sent = dedupe(page.items).filter { skip?($0) != true && !above.contains($0.id) }
+                    let sent = dedupe(withoutDeleted(page.items)).filter { skip?($0) != true && !above.contains($0.id) }
                     if let last = sent.last {
                         current = head + StoredList.merge(Array(current[(end + 1)...]), with: sent)
                         confirmedThrough = last.id

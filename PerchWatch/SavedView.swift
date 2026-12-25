@@ -173,6 +173,7 @@ private struct SavedRow: View {
                             .accessibilityElement()
                             .accessibilityAddTraits(.isButton)
                             .accessibilityLabel(media.type == .gif ? "Play saved GIF" : "Play saved video")
+                            .accessibilityAction { onOpenMedia() }
                     }
                 }
             }
@@ -191,6 +192,10 @@ private struct SavedRow: View {
             }
             if downloading {
                 LoadingArc(size: 14)
+            } else if store.waiting.contains(post.id) {
+                Text(SavedStore.waitingText)
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
             } else if let problem = store.problemText(post) {
                 Label(problem, systemImage: "exclamationmark.triangle")
                     .font(.system(size: 11))
@@ -208,6 +213,11 @@ struct SavedDownloadProgress: View {
     @ObservedObject private var progress = SavedProgress.shared
     @AppStorage(PerchSettings.accent) private var accentRaw = AccentChoice.blue.rawValue
 
+    private static func spoken(_ p: DownloadProgress) -> String {
+        guard let fraction = p.fraction, let left = p.left else { return p.done > 0 ? bytes(p.done) : "" }
+        return "\(Int(fraction * 100)) percent, \(bytes(left)) left"
+    }
+
     private static func bytes(_ count: Int64) -> String {
         ByteCountFormatter.string(fromByteCount: count, countStyle: .binary)
     }
@@ -217,7 +227,8 @@ struct SavedDownloadProgress: View {
             let color = p.stage == .paused ? Color.orange
                 : (AccentChoice(rawValue: accentRaw) ?? .blue).color
             VStack(alignment: .leading, spacing: 4) {
-                DownloadBar(fraction: p.fraction, color: color)
+                // Without a known size the bar runs, but not while nothing is loading.
+                DownloadBar(fraction: p.stage == .paused ? (p.fraction ?? 0) : p.fraction, color: color)
                 HStack(alignment: .firstTextBaseline, spacing: 4) {
                     Text(p.title)
                         .font(.system(size: 12, weight: .medium))
@@ -244,7 +255,8 @@ struct SavedDownloadProgress: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel("\(p.title), \(p.left.map { "\(Self.bytes($0)) left" } ?? "")")
+            .accessibilityLabel(p.title)
+            .accessibilityValue(Self.spoken(p))
         }
     }
 }
@@ -286,11 +298,16 @@ private struct DownloadBar: View {
 private struct SavedDetailStatus: View {
     let id: String
     let saving: Bool
+    let waiting: Bool
     let problem: String?
     @ObservedObject private var progress = SavedProgress.shared
 
     var body: some View {
-        if progress.posts[id] != nil {
+        if waiting {
+            Label(SavedStore.waitingText, systemImage: "clock")
+                .font(.system(size: 12))
+                .foregroundStyle(.secondary)
+        } else if progress.posts[id] != nil {
             SavedDownloadProgress(id: id)
         } else if saving {
             Label("Downloading", systemImage: "arrow.down.circle")
@@ -369,8 +386,9 @@ struct SavedDetailView: View {
             }
 
             let saving = store.saving.contains(id)
-            SavedDetailStatus(id: id, saving: saving, problem: saving ? nil : store.problemText(post))
-            if !saving, store.problemText(post) != nil {
+            let waiting = store.waiting.contains(id)
+            SavedDetailStatus(id: id, saving: saving, waiting: waiting, problem: saving ? nil : store.problemText(post))
+            if !saving, !waiting, store.problemText(post) != nil {
                 Button { store.retry(id) } label: {
                     Label("Retry download", systemImage: "arrow.clockwise").glassWideButton()
                 }

@@ -16,7 +16,7 @@ public struct ContentRange: Equatable, Sendable {
         guard halves.count == 2 else { return nil }
         let ends = halves[0].split(separator: "-", omittingEmptySubsequences: false)
             .map { Int64($0.trimmingCharacters(in: .whitespaces)) }
-        guard ends.count == 2, let start = ends[0], let end = ends[1], start >= 0, end >= start else { return nil }
+        guard ends.count == 2, let start = ends[0], let end = ends[1], start >= 0, end >= start, end < .max else { return nil }
         let size = halves[1].trimmingCharacters(in: .whitespaces)
         if size == "*" {
             total = nil

@@ -207,6 +207,7 @@ struct PostByIDView: View {
 
     private func load() async {
         error = nil
+        if DeletedPosts.contains(id) { isGone = true; return }
         if let stored = await OfflineCache.thread(id: id)?.focal { tweet = stored; return }
         do {
             let found = try await app.client.tweetDetail(id: id, cursor: nil).focal
@@ -268,18 +269,18 @@ private struct SaveStatus: View {
         Group {
             if saved.saving.contains(id), progress.posts[id] != nil {
                 SavedDownloadProgress(id: id)
-            } else if paused {
+            } else if saved.saving.contains(id) {
+                Text("Downloading…").foregroundStyle(.secondary)
+            } else if saved.waiting.contains(id) {
+                Text(SavedStore.waitingText).foregroundStyle(.secondary)
+            } else if let post = saved.post(id), let why = saved.problemText(post) {
                 VStack(spacing: 4) {
-                    SavedDownloadProgress(id: id)
+                    if paused { SavedDownloadProgress(id: id) } else { Text(why).foregroundStyle(.orange) }
                     Button { saved.retry(id) } label: {
                         Text("Retry download").glassChip(selected: false)
                     }
                     .buttonStyle(.swipeSafe)
                 }
-            } else if saved.saving.contains(id) {
-                Text("Downloading…").foregroundStyle(.secondary)
-            } else if let post = saved.post(id), let why = saved.problemText(post) {
-                Text(why).foregroundStyle(.orange)
             }
         }
         .font(.caption2)
@@ -302,6 +303,7 @@ private struct DeletePost: View {
             Button { asks = true } label: {
                 Label(deleting ? "Deleting…" : "Delete", systemImage: "trash").glassChip(selected: false)
             }
+            .accessibilityLabel(deleting ? "Deleting" : "Delete post")
             .buttonStyle(.swipeSafe)
             .disabled(deleting)
             .accessibilityIdentifier("post.delete")
@@ -338,10 +340,10 @@ private struct DeletePost: View {
                 if case .graphQL(let m) = e { isGone = m.contains { $0.contains("No status found") } }
                 guard isGone else {
                     Haptics.failure()
-                    if case .network = e {
-                        problem = "Not sure it was deleted. Try again."
-                    } else {
-                        problem = "Not deleted. " + e.localizedDescription
+                    switch e {
+                    // As with a new post: X may have done it and only the answer is missing.
+                    case .network, .server, .decoding: problem = "Not sure it was deleted. Try again."
+                    default: problem = "Not deleted. " + e.localizedDescription
                     }
                     return
                 }

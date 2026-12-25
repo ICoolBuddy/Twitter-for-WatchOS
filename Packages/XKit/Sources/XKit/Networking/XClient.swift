@@ -382,6 +382,7 @@ public actor LiveXClient: XClient {
             }
             throw bodyError
         }
+        if let sentWith { await store.markSessionWorking(forAuthToken: sentWith) }
         return json
     }
 

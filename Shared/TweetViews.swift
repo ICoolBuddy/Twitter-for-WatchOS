@@ -511,6 +511,8 @@ struct PostActionRow: View {
             replyStatus = Self.sendingText
             return
         }
+        // The row was off the screen when the send ended.
+        if replyStatus == Self.sendingText { replyStatus = nil }
         let saved = DraftStore.failed(replyTo: tweet.id)
         tooLongMessage = saved.flatMap(TweetText.tooLong)
         failedReply = tooLongMessage == nil ? saved : nil

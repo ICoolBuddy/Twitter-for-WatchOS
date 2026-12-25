@@ -33,7 +33,8 @@ struct TimelineListView: View {
                         .font(.system(size: 15, weight: .semibold))
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 30)
-                        .onAppear { list.loadMore() }
+                        // Not after a failure: this text comes back each time, and asked again each time.
+                        .onAppear { if list.error == nil { list.loadMore() } }
                 }
 
                 ForEach(visibleItems) { item in

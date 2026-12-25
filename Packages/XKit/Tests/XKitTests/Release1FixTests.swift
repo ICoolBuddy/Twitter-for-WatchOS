@@ -81,6 +81,29 @@ final class Release1FixTests: XCTestCase {
         XCTAssertFalse(expired)
     }
 
+    /// Refuses once, then answers.
+    private final class StrayRefusal: HTTPTransport, @unchecked Sendable {
+        var refuses = true
+        func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+            let body = refuses ? #"{"data":{},"errors":[{"code":32,"message":"Not authenticated"}]}"# : #"{"data":{"viewer_v2":{}}}"#
+            return (Data(body.utf8), HTTPURLResponse(url: request.url!, statusCode: 200,
+                                                     httpVersion: "HTTP/1.1", headerFields: nil)!)
+        }
+    }
+
+    func testAnAnswerEndsAStrayExpiry() async throws {
+        let store = await makeStore()
+        let transport = StrayRefusal()
+        let client = LiveXClient(store: store, transport: transport, log: RequestLog(), limiter: RateLimiter(minimumGap: 0))
+        _ = try? await client.badgeCounts()
+        let refused = await store.sessionExpired
+        XCTAssertTrue(refused)
+        transport.refuses = false
+        _ = try? await client.badgeCounts()
+        let expired = await store.sessionExpired
+        XCTAssertFalse(expired)
+    }
+
     /// The Watch's account was removed on the iPhone: follow the iPhone's active one.
     func testRemovedActiveAccountFallsBackToTheSendersChoice() async {
         let store = await makeStore()

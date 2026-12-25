@@ -350,6 +350,8 @@ final class VideoPlayback: ObservableObject {
             self.setPolicy()
             guard self.wantsPlayback else { return }
             if !self.endedFlag, !self.readerPaused { self.player.play() }
+            // Paused before the headphones had answered: from now on they have to be kept.
+            if self.readerPaused { self.startHold() }
             self.registerRemoteCommands()
             self.keepTitle()
         }
@@ -508,7 +510,13 @@ final class VideoPlayback: ObservableObject {
     /// A failure the reader can clear by tapping the message.
     func retry() {
         retriedNetworkFailure = true      // one automatic retry, then only taps
+        dropHold("retry")
+        readerPaused = false
+        // As in `resume`: after a call or Siri the sound needs a new session.
+        let needsSession = interrupted && hasSound
+        interrupted = false
         reloadItem()
+        if needsSession { askForSession() }
     }
 
     /// Rebuilds the item at the level already chosen for this post. A fresh item
@@ -533,7 +541,8 @@ final class VideoPlayback: ObservableObject {
         } else {
             startClips()
         }
-        player.play()
+        // A video that failed while it was paused stays paused.
+        if !readerPaused, !interrupted { player.play() }
         startTicker()
     }
 
@@ -632,7 +641,7 @@ final class VideoPlayback: ObservableObject {
             for (turn, pause) in ([700_000_000, 2_500_000_000] as [UInt64]).enumerated() {
                 try? await Task.sleep(nanoseconds: pause)
                 guard !Task.isCancelled, let self, self.wantsPlayback, !self.readerPaused, !self.endedFlag,
-                      self.failed == nil, self.player.timeControlStatus == .paused else { return }
+                      !self.interrupted, self.failed == nil, self.player.timeControlStatus == .paused else { return }
                 self.log("still paused")
                 if turn == 0, self.hasSound {
                     if !self.askingSession { self.askForSession() }
@@ -894,6 +903,10 @@ final class VideoPlayback: ObservableObject {
         if scrubTarget == nil, now.isFinite, abs(now - position) > 0.05 { position = now }
         rememberPlace()
         let playing = player.timeControlStatus == .playing
+        // Play in the system player's own controls does not come through here: the silence went on beside
+        // the video, and the next press on the headphones was taken for its end. The rate is 0 at once
+        // after a pause, also while the status still says "playing".
+        if playing, player.rate > 0 { dropHold("plays") }
         // While the headphones are asked the player waits, but it is going to play.
         if !askingSession || playing { runs = player.timeControlStatus != .paused }
         // Replayed or scrubbed back with the system player's own controls: no

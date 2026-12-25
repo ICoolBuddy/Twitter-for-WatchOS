@@ -14,6 +14,8 @@ struct SearchView: View {
     @AppStorage("perch.search.account") private var storedAccount = ""
     @AppStorage("perch.search.product") private var storedProduct = SearchProduct.top.rawValue
     @State private var recent: [String] = []
+    @AppStorage(PerchSettings.textScale) private var storedScale = 1.0
+    private var textScale: CGFloat { CGFloat(storedScale) }
     @State private var profileTarget: ProfileTarget?
     @State private var mediaTarget: MediaTarget?
 
@@ -125,7 +127,7 @@ struct SearchView: View {
                     Text(q).lineLimit(1)
                     Spacer(minLength: 0)
                 }
-                .font(.system(size: 15))
+                .font(.system(size: 15 * textScale))
                 .frame(minHeight: 40)
                 .contentShape(Rectangle())
             }

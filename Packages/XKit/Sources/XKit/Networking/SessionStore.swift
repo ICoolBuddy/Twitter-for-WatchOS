@@ -203,6 +203,14 @@ public actor XSessionStore {
         notify(.sessionExpired)
     }
 
+    /// X accepted these credentials: an earlier refusal was a stray one. Without this the Watch stayed
+    /// "expired" until the next launch, because the iPhone then sends the same list again.
+    public func markSessionWorking(forAuthToken authToken: String) {
+        guard sessionExpired, credentials?.authToken == authToken else { return }
+        sessionExpired = false
+        notify(.sessionExpired)
+    }
+
     public func setConfig(_ c: EndpointConfig) {
         guard c != config else { return }       // ~35 KB file: don't rewrite an identical one
         config = c
